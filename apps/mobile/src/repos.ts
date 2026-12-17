@@ -5,7 +5,7 @@
 import {
   computeCart,
   settlePayments,
-  roundHalfAwayFromZero,
+  lineRefund,
   asMinor,
   asBps,
   type CartLineInput,
@@ -301,7 +301,7 @@ export async function checkoutSale(
   const now = Date.now();
   const saleId = newId();
   const countRow = await db.getFirstAsync<{ c: number }>('SELECT COUNT(*) AS c FROM sales WHERE store_id=?', [storeId]);
-  const invoiceNo = `INV-${String((countRow?.c ?? 0) + 1).padStart(4, '0')}`;
+  const invoiceNo = `INV-${String((countRow?.c ?? 0) + 1).padStart(4, '0')}${await deviceTag()}`;
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
@@ -331,7 +331,7 @@ export async function checkoutSale(
       await db.runAsync(
         `INSERT INTO customer_ledger (id,store_id,customer_id,type,amount,reference_type,reference_id,created_at,device_id)
          VALUES (?,?,?,'sale',?, 'sale', ?, ?, ?)`,
-        [newId(), storeId, opts.customerId, totals.grandTotal, saleId, now, DEVICE_ID],
+        [newId(), storeId, opts.customerId ?? null, totals.grandTotal, saleId, now, DEVICE_ID],
       );
     } else {
       await db.runAsync(
@@ -403,6 +403,16 @@ export async function listSales(opts: { storeId: string; since?: number; limit?:
   );
 }
 
+/**
+ * Suffix for invoice / PO numbers once cloud sync is on. Two phones of one shop
+ * would otherwise both issue INV-0005 offline, and the duplicate number breaks
+ * every later sync. Offline-only shops keep plain INV-0005.
+ */
+async function deviceTag(): Promise<string> {
+  const s = await getDb().getFirstAsync<{ token: string | null }>('SELECT token FROM sync_state WHERE id = 1');
+  return s?.token ? `-${DEVICE_ID.replace(/-/g, '').slice(0, 4).toUpperCase()}` : '';
+}
+
 /** Distinct products from recent sales, most-recently-sold first. */
 export async function recentlySold(storeId: string, limit = 6): Promise<Product[]> {
   return getDb().getAllAsync<Product>(
@@ -410,12 +420,12 @@ export async function recentlySold(storeId: string, limit = 6): Promise<Product[
      JOIN (
        SELECT si.product_id, MAX(s.sold_at) AS last_sold
        FROM sale_items si JOIN sales s ON s.id = si.sale_id
-       WHERE si.product_id IS NOT NULL
+       WHERE si.product_id IS NOT NULL AND s.store_id = ?
        GROUP BY si.product_id
        ORDER BY last_sold DESC LIMIT ?
      ) r ON r.product_id = p.id
      WHERE p.store_id = ? AND p.active = 1 AND p.deleted_at IS NULL
-     ORDER BY r.last_sold DESC`, [limit, storeId],
+     ORDER BY r.last_sold DESC`, [storeId, limit, storeId],
   );
 }
 
@@ -614,6 +624,20 @@ export interface SaleItemRow {
   id: string; product_id: string | null; name: string;
   unit_price: number; unit_cost: number; quantity: number; tax: number; line_total: number;
   returned: number; // units already returned across prior returns
+  refunded: number; refunded_tax: number; // amounts already refunded for this line
+}
+
+/** What returning `qty` more units of a line refunds (line amount and its tax). */
+export function refundFor(detail: SaleDetail, item: SaleItemRow, qty: number): { line: number; tax: number } {
+  const share = {
+    lineQty: item.quantity, qty, remainingQty: item.quantity - item.returned,
+    paid: detail.header.grand_total, // after any bill-level discount
+    linesTotal: detail.items.reduce((n, i) => n + i.line_total, 0),
+  };
+  return {
+    line: lineRefund({ ...share, lineTotal: item.line_total, alreadyRefunded: item.refunded }),
+    tax: lineRefund({ ...share, lineTotal: item.tax, alreadyRefunded: item.refunded_tax }),
+  };
 }
 export interface SaleDetail { header: SaleHeader; items: SaleItemRow[]; refundedTotal: number }
 
@@ -629,7 +653,9 @@ export async function getSale(saleId: string): Promise<SaleDetail | null> {
   const items = await db.getAllAsync<SaleItemRow>(
     `SELECT si.id, si.product_id, si.product_name_snapshot AS name,
             si.unit_price, si.unit_cost, si.quantity, si.tax, si.line_total,
-            COALESCE((SELECT SUM(ri.quantity) FROM return_items ri WHERE ri.sale_item_id = si.id), 0) AS returned
+            COALESCE((SELECT SUM(ri.quantity) FROM return_items ri WHERE ri.sale_item_id = si.id), 0) AS returned,
+            COALESCE((SELECT SUM(ri.line_total) FROM return_items ri WHERE ri.sale_item_id = si.id), 0) AS refunded,
+            COALESCE((SELECT SUM(ri.tax) FROM return_items ri WHERE ri.sale_item_id = si.id), 0) AS refunded_tax
      FROM sale_items si WHERE si.sale_id = ?`, [saleId],
   );
   const r = await db.getFirstAsync<{ total: number }>(
@@ -671,9 +697,9 @@ export async function processReturn(
     if (!item) throw new Error('Line not found on sale');
     const remaining = item.quantity - item.returned;
     if (pick.quantity > remaining) throw new Error(`Cannot return more than ${remaining} of ${item.name}`);
-    // prorate from the original line snapshot so partial returns are exact
-    const refundLine = roundHalfAwayFromZero((item.line_total * pick.quantity) / item.quantity);
-    const refundTax = roundHalfAwayFromZero((item.tax * pick.quantity) / item.quantity);
+    // Refund what was actually paid for these units (bill discount shared across
+    // lines); the last units of a line refund exactly what is left of it.
+    const { line: refundLine, tax: refundTax } = refundFor(detail, item, pick.quantity);
     rows.push({ pick, item, refundLine, refundTax });
   }
   if (rows.length === 0) throw new Error('Select at least one item to return');
@@ -767,8 +793,8 @@ export async function createPurchase(
   const now = Date.now();
   const purchaseId = newId();
   const total = valid.reduce((n, l) => n + l.unitCost * l.quantity, 0);
-  const countRow = await db.getFirstAsync<{ c: number }>('SELECT COUNT(*) AS c FROM purchases');
-  const referenceNo = `PO-${String((countRow?.c ?? 0) + 1).padStart(4, '0')}`;
+  const countRow = await db.getFirstAsync<{ c: number }>('SELECT COUNT(*) AS c FROM purchases WHERE store_id=?', [storeId]);
+  const referenceNo = `PO-${String((countRow?.c ?? 0) + 1).padStart(4, '0')}${await deviceTag()}`;
 
   await db.withTransactionAsync(async () => {
     await db.runAsync(
@@ -908,6 +934,16 @@ export async function createStaff(input: {
 export async function updateStaff(input: {
   id: string; name: string; role: Role; pin?: string;
 }): Promise<void> {
+  if (input.role !== 'owner') {
+    // Same rule as deleteStaff: a shop must always keep at least one owner.
+    const target = await getDb().getFirstAsync<{ role: Role; store_id: string }>(`SELECT role, store_id FROM staff WHERE id=?`, [input.id]);
+    if (target?.role === 'owner') {
+      const owners = await getDb().getFirstAsync<{ c: number }>(
+        `SELECT COUNT(*) AS c FROM staff WHERE store_id=? AND role='owner' AND active=1 AND deleted_at IS NULL`, [target.store_id],
+      );
+      if ((owners?.c ?? 0) <= 1) throw new Error('A shop needs at least one owner. Make someone else owner first.');
+    }
+  }
   const now = Date.now();
   if (input.pin) {
     const salt = randomSalt();

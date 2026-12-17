@@ -10,8 +10,11 @@ import { useSession } from '../src/session';
 import { Screen, IconButton, listProps } from '../src/pos/Screen';
 import { EmptyState } from '../src/pos/kit';
 import { useTheme, initials, tileColor, space, radius } from '../src/theme';
+import { gated } from '../src/pos/gated';
 
-export default function StaffScreen() {
+export default gated('staff', 'Staff', StaffScreen);
+
+function StaffScreen() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();

@@ -12,8 +12,11 @@ import { newId } from '../src/id';
 import { useSession } from '../src/session';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
+import { gated } from '../src/pos/gated';
 
-export default function CloudSync() {
+export default gated('sync', 'Cloud backup', CloudSync);
+
+function CloudSync() {
   const t = useTheme();
   const router = useRouter();
   const reload = useSession((s) => s.load);

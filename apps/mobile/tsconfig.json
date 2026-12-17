@@ -2,12 +2,15 @@
   "extends": "expo/tsconfig.base",
   "compilerOptions": {
     "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
     "paths": {
       "@/*": [
         "./src/*"
       ]
     }
   },
+  "exclude": ["**/*.test.ts"],
   "include": [
     "**/*.ts",
     "**/*.tsx"

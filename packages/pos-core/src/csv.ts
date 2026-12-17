@@ -6,7 +6,10 @@
 type Cell = string | number | null | undefined;
 
 function escapeCell(value: Cell): string {
-  const s = value == null ? '' : String(value);
+  let s = value == null ? '' : String(value);
+  // A text cell starting with = + - @ (or a tab/CR) runs as a formula in Excel and
+  // Sheets; prefix it with ' so it stays text. Plain numbers like -5.00 are left alone.
+  if (/^[=+\-@\t\r]/.test(s) && !/^[-+]?\d+(\.\d+)?$/.test(s)) s = `'${s}`;
   if (/[",\r\n]/.test(s)) return `"${s.replace(/"/g, '""')}"`;
   return s;
 }
@@ -27,7 +30,8 @@ export function parseCsv(text: string): string[][] {
   let i = 0;
   const n = text.length;
 
-  const endCell = () => { row.push(cell); cell = ''; };
+  // Undo the ' that escapeCell puts before formula-like text, so our own exports re-import cleanly.
+  const endCell = () => { row.push(/^'[=+\-@\t\r]/.test(cell) ? cell.slice(1) : cell); cell = ''; };
   const endRow = () => { endCell(); rows.push(row); row = []; };
 
   while (i < n) {

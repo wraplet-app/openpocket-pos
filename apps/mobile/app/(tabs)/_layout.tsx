@@ -1,8 +1,8 @@
-import { View } from 'react-native';
+import { View, type ColorValue } from 'react-native';
 import { Tabs, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { useTheme } from '../../src/theme';
+import { useTheme, TAB_BAR_HEIGHT } from '../../src/theme';
 import { CartBar } from '../../src/pos/CartBar';
 import { CheckoutSheet } from '../../src/pos/CheckoutSheet';
 import { ReceiptModal } from '../../src/pos/ReceiptModal';
@@ -12,11 +12,11 @@ export default function TabsLayout() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
-  const tabBarHeight = 60 + insets.bottom;
+  const tabBarHeight = TAB_BAR_HEIGHT + insets.bottom;
 
   const tab = (name: keyof typeof Ionicons.glyphMap, focusedName: keyof typeof Ionicons.glyphMap) =>
-    ({ focused, color }: { focused: boolean; color: string }) => (
-      <Ionicons name={focused ? focusedName : name} size={23} color={color} />
+    ({ focused, color }: { focused: boolean; color: ColorValue }) => (
+      <Ionicons name={focused ? focusedName : name} size={23} color={color as string} />
     );
 
   return (
@@ -43,6 +43,7 @@ export default function TabsLayout() {
           name="newsale"
           options={{
             title: '',
+            tabBarAccessibilityLabel: 'Scan to sell',
             tabBarIcon: () => (
               <View style={{ width: 58, height: 58, borderRadius: 29, backgroundColor: t.accent, alignItems: 'center', justifyContent: 'center', marginTop: -22, borderWidth: 4, borderColor: t.panel, boxShadow: t.shadowStrong }}>
                 <Ionicons name="barcode-outline" size={28} color={t.accentFg} />

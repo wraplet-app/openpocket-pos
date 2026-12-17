@@ -14,11 +14,14 @@ import { ScanModal } from '../src/pos/ScanModal';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { Chip, PrimaryButton } from '../src/pos/kit';
+import { gated } from '../src/pos/gated';
 
 const UNITS = ['unit', 'pcs', 'pack', 'box', 'dozen', 'kg', 'g', 'L', 'ml'];
 
 /** Add a product, or edit one when opened with ?id=… (stock is adjusted via Purchases, not here). */
-export default function AddProduct() {
+export default gated('products', 'Product', AddProduct);
+
+function AddProduct() {
   const t = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ barcode?: string; id?: string }>();

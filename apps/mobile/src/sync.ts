@@ -82,8 +82,14 @@ export async function saveSyncConfig(serverUrl: string, token: string): Promise<
   await getDb().runAsync('UPDATE sync_state SET server_url = ?, token = ? WHERE id = 1', [url, token.trim()]);
 }
 
-export async function disconnectSync(): Promise<void> {
-  await getDb().runAsync('UPDATE sync_state SET server_url = NULL, token = NULL, last_pushed_at = 0, last_pulled_at = 0, last_synced_at = NULL WHERE id = 1');
+/**
+ * Stop syncing. The shop code is kept by default so turning backup back on
+ * reuses it: the server refuses to link a shop to a second, different code.
+ */
+export async function disconnectSync(forgetCode = false): Promise<void> {
+  await getDb().runAsync(
+    `UPDATE sync_state SET server_url = NULL, ${forgetCode ? 'token = NULL, ' : ''}last_pushed_at = 0, last_pulled_at = 0, last_synced_at = NULL WHERE id = 1`,
+  );
 }
 
 async function api(base: string, path: string, token: string, init?: RequestInit): Promise<any> {
@@ -106,6 +112,9 @@ async function register(base: string, token: string, storeId: string): Promise<v
 async function pushChanges(base: string, token: string, since: number): Promise<number> {
   const db = getDb();
   const tables: Record<string, unknown[]> = {};
+  // Never advance the cursor past our own clock: rows pulled from a device whose
+  // clock runs ahead would otherwise hide this device's next edits from push.
+  const startedAt = Date.now();
   let maxTime = since;
   const from = Math.max(0, since - OVERLAP_MS);
   for (const t of SYNC_TABLES) {
@@ -119,16 +128,23 @@ async function pushChanges(base: string, token: string, since: number): Promise<
   }
   if (Object.keys(tables).length === 0) return since;
   await api(base, '/sync/push', token, { method: 'POST', body: JSON.stringify({ tables }) });
-  return maxTime;
+  return Math.max(since, Math.min(maxTime, startedAt));
 }
 
-/** Apply a server pull payload locally (FK off; parents-before-children order). */
-async function applyPull(payload: { tables: Record<string, Record<string, unknown>[]> }): Promise<number> {
+/**
+ * Apply a server pull payload locally (FK off; parents-before-children order).
+ * With `replace`, synced tables are wiped first in the SAME transaction, so a
+ * failed pull leaves the device's data untouched instead of empty.
+ */
+async function applyPull(payload: { tables: Record<string, Record<string, unknown>[]> }, replace = false): Promise<number> {
   const db = getDb();
   let applied = 0;
   await db.execAsync('PRAGMA foreign_keys = OFF;');
   try {
     await db.withTransactionAsync(async () => {
+      if (replace) {
+        for (let i = SYNC_TABLES.length - 1; i >= 0; i--) await db.runAsync(`DELETE FROM "${SYNC_TABLES[i]!.name}"`);
+      }
       for (const t of SYNC_TABLES) {
         const rows = payload.tables[t.name];
         if (!Array.isArray(rows)) continue;
@@ -208,7 +224,7 @@ export const DEMO_SHOP_CODE = 'XRVK2V3VQP7GFS69';
 export async function loadDemoShop(): Promise<number> {
   if (!hasHostedSync()) throw new Error('The demo store needs a configured backend.');
   const n = await restoreFromCloud(DEFAULT_SYNC_URL, DEMO_SHOP_CODE);
-  await disconnectSync();
+  await disconnectSync(true); // never reuse the public demo code for this device's own backup
   return n;
 }
 
@@ -223,15 +239,7 @@ export async function restoreFromCloud(serverUrl: string, token: string): Promis
   // Verify the token resolves to a store before wiping anything.
   const payload = await api(base, '/sync/pull?since=0', tk, { method: 'GET' });
   const db = getDb();
-  await db.execAsync('PRAGMA foreign_keys = OFF;');
-  try {
-    await db.withTransactionAsync(async () => {
-      for (let i = SYNC_TABLES.length - 1; i >= 0; i--) await db.runAsync(`DELETE FROM "${SYNC_TABLES[i]!.name}"`);
-    });
-  } finally {
-    await db.execAsync('PRAGMA foreign_keys = ON;');
-  }
-  const applied = await applyPull(payload);
+  const applied = await applyPull(payload, true);
   const cursor = typeof payload.cursor === 'number' ? payload.cursor : Date.now();
   await saveSyncConfig(base, tk);
   await db.runAsync('UPDATE sync_state SET last_pulled_at = ?, last_synced_at = ? WHERE id = 1', [cursor, Date.now()]);

@@ -7,6 +7,7 @@ import { getStore, listStaff, createStaff, updateStaff, type Store } from '../sr
 import { ROLES, ROLE_LABEL, isValidPin, type Role } from '../src/roles';
 import { useSession } from '../src/session';
 import { useTheme, space, radius } from '../src/theme';
+import { gated } from '../src/pos/gated';
 
 const ROLE_HINT: Record<Role, string> = {
   owner: 'Full access, including staff management',
@@ -14,7 +15,9 @@ const ROLE_HINT: Record<Role, string> = {
   cashier: 'Can sell and take payments only',
 };
 
-export default function AddStaff() {
+export default gated('staff', 'Staff', AddStaff);
+
+function AddStaff() {
   const t = useTheme();
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string; name?: string; role?: Role }>();

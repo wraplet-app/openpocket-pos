@@ -11,8 +11,11 @@ import { useMoney } from '../src/pos/ui';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen, listProps } from '../src/pos/Screen';
 import { Chip, ChipRow, PrimaryButton } from '../src/pos/kit';
+import { gated } from '../src/pos/gated';
 
-export default function NewPurchase() {
+export default gated('purchases', 'New purchase', NewPurchase);
+
+function NewPurchase() {
   const t = useTheme();
   const router = useRouter();
   const store = useSession((s) => s.store)!;
@@ -51,8 +54,11 @@ export default function NewPurchase() {
     if (lineCount === 0 || busy) return;
     setBusy(true);
     try {
-      const lines: PurchaseLine[] = products
-        .filter((p) => (draft.qty[p.id] ?? 0) > 0)
+      const picked = products.filter((p) => (draft.qty[p.id] ?? 0) > 0);
+      // A cost we can't read must not silently become 0 (it would wreck profit on every later sale).
+      const bad = picked.find((p) => { try { fromMajorString(draft.cost[p.id] || '0', dec); return false; } catch { return true; } });
+      if (bad) throw new Error(`Check the cost for ${bad.name} — use digits and one decimal point, like 12.50.`);
+      const lines: PurchaseLine[] = picked
         .map((p) => ({ productId: p.id, name: p.name, quantity: draft.qty[p.id]!, unitCost: asMinor(parseCost(p.id)) }));
       const r = await createPurchase(store.id, draft.supplierId, lines);
       draft.reset();

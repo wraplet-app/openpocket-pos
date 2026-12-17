@@ -6,6 +6,8 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { computeCart, asMinor, asBps } from '@openpocket/pos-core';
 import { getStore, findProductByBarcode, type Store, type Product } from '../src/repos';
 import { useCart } from '../src/cart';
+import { useRole } from '../src/session';
+import { can } from '../src/roles';
 import { usePurchaseDraft } from '../src/purchaseDraft';
 import { useCheckoutUI } from '../src/checkoutUI';
 import { useMoney } from '../src/pos/ui';
@@ -21,6 +23,7 @@ export default function Scan() {
   const money = useMoney();
   const { mode } = useLocalSearchParams<{ mode?: string }>();
   const isStock = mode === 'stock';
+  const canAddProducts = can(useRole(), 'products');
   const cart = useCart();
   const draft = usePurchaseDraft();
   const openCheckout = useCheckoutUI((s) => s.openCheckout);
@@ -61,7 +64,9 @@ export default function Scan() {
     const product = await findProductByBarcode(store.id, code);
     if (!product) {
       Vibration.vibrate(120);
-      router.push({ pathname: '/add-product', params: { barcode: code } });
+      // Only staff who may edit the catalog get sent to create it.
+      if (canAddProducts) router.push({ pathname: '/add-product', params: { barcode: code } });
+      else flash(`No product with barcode ${code}`, false);
       return;
     }
     setSeen((m) => ({ ...m, [product.id]: product }));
@@ -70,7 +75,7 @@ export default function Scan() {
       draft.bump(product.id);
       Vibration.vibrate(40);
       flash(`Added ${product.name}`, true);
-    } else if (product.stock <= (cart.items[product.id]?.quantity ?? 0)) {
+    } else if (product.stock <= (useCart.getState().items[product.id]?.quantity ?? 0)) { // live cart, not a stale closure
       Vibration.vibrate(120);
       flash(`${product.name} — out of stock`, false);
     } else {
@@ -78,7 +83,7 @@ export default function Scan() {
       Vibration.vibrate(40);
       flash(`Added ${product.name}`, true);
     }
-  }, [store, isStock]);
+  }, [store, isStock, canAddProducts]);
 
   const onScan = useCallback((r: BarcodeScanningResult) => {
     const now = Date.now();

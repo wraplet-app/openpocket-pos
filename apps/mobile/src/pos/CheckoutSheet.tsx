@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, Modal, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
@@ -38,6 +38,7 @@ export function CheckoutSheet() {
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false); // blocks a double tap from recording the sale twice
   const money = useMoney();
 
   if (!store) return null;
@@ -76,7 +77,8 @@ export function CheckoutSheet() {
   };
 
   const confirm = async () => {
-    if (blocked) return;
+    if (blocked || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const receipt = await checkoutSale(store.id, lines, {
@@ -85,7 +87,9 @@ export function CheckoutSheet() {
       cart.clear();
       reset();
       showReceipt(receipt);
-    } catch { /* insufficient guard prevents this */ } finally { setBusy(false); }
+    } catch (e) {
+      showAlert('Sale not recorded', e instanceof Error ? e.message : String(e));
+    } finally { busyRef.current = false; setBusy(false); }
   };
 
   return (
@@ -95,7 +99,7 @@ export function CheckoutSheet() {
           <View style={[s.grabber, { backgroundColor: t.line }]} />
           <View style={s.head}>
             <Text style={{ color: t.fg, fontSize: 19, fontWeight: '800' }}>Checkout</Text>
-            <Pressable onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={t.muted} /></Pressable>
+            <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close checkout"><Ionicons name="close" size={24} color={t.muted} /></Pressable>
           </View>
 
           <ScrollView style={s.body} contentContainerStyle={s.bodyContent} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
@@ -112,22 +116,29 @@ export function CheckoutSheet() {
           </Pressable>
 
           <View>
-            {lines.map(({ product, quantity }, i) => (
+            {lines.map(({ product, quantity }, i) => {
+              const atMax = quantity >= product.stock; // cart.setQty clamps to stock; show it
+              return (
               <View key={product.id} style={[s.line, { borderColor: t.line }]}>
                 <Thumb uri={product.image_uri} name={product.name} style={s.tile} textSize={12} />
                 <Text style={{ color: t.fg, flex: 1, marginLeft: 10 }} numberOfLines={1}>{product.name}</Text>
                 <View style={s.qtyBox}>
-                  <Pressable onPress={() => cart.setQty(product.id, quantity - 1)} style={[s.qBtn, { borderColor: t.line, backgroundColor: t.surfaceAlt }]}>
-                    <Ionicons name="remove" size={18} color={t.fg} />
+                  <Pressable onPress={() => cart.setQty(product.id, quantity - 1)} hitSlop={4}
+                    accessibilityRole="button" accessibilityLabel={quantity === 1 ? `Remove ${product.name}` : `One less ${product.name}`}
+                    style={[s.qBtn, { borderColor: t.line, backgroundColor: t.surfaceAlt }]}>
+                    <Ionicons name={quantity === 1 ? 'trash-outline' : 'remove'} size={quantity === 1 ? 16 : 18} color={quantity === 1 ? t.danger : t.fg} />
                   </Pressable>
                   <Text style={{ color: t.fg, minWidth: 20, textAlign: 'center', fontWeight: '700' }}>{quantity}</Text>
-                  <Pressable onPress={() => cart.setQty(product.id, quantity + 1)} style={[s.qBtn, { borderColor: t.line, backgroundColor: t.surfaceAlt }]}>
+                  <Pressable onPress={() => cart.setQty(product.id, quantity + 1)} disabled={atMax} hitSlop={4}
+                    accessibilityRole="button" accessibilityLabel={`One more ${product.name}`} accessibilityState={{ disabled: atMax }}
+                    style={[s.qBtn, { borderColor: t.line, backgroundColor: t.surfaceAlt, opacity: atMax ? 0.35 : 1 }]}>
                     <Ionicons name="add" size={18} color={t.fg} />
                   </Pressable>
                 </View>
                 <Text style={{ color: t.fg, width: 82, textAlign: 'right', fontWeight: '600' }}>{money(totals.lines[i]!.lineTotal)}</Text>
               </View>
-            ))}
+              );
+            })}
           </View>
 
           {/* summary */}
@@ -160,6 +171,7 @@ export function CheckoutSheet() {
               const on = method === m.key;
               return (
                 <Pressable key={m.key} onPress={() => setMethod(m.key)}
+                  accessibilityRole="radio" accessibilityState={{ checked: on }} accessibilityLabel={`Pay by ${m.label}`}
                   style={[s.method, { borderColor: on ? t.accent : t.line, backgroundColor: on ? t.accentSoft : t.panel }]}>
                   <Ionicons name={m.icon} size={20} color={on ? t.accent : t.fg} />
                   <Text style={{ color: on ? t.accent : t.fg, fontWeight: '700', marginTop: 3 }}>{m.label}</Text>
@@ -177,6 +189,7 @@ export function CheckoutSheet() {
               <View style={s.wrapRow}>
                 {suggestions.map((amt) => (
                   <Pressable key={amt} onPress={() => setReceived((amt / 10 ** currency.decimals).toFixed(currency.decimals))}
+                    accessibilityRole="button" accessibilityLabel={`Received ${money(amt)}`}
                     style={[s.pill, { borderColor: t.line, backgroundColor: t.surfaceAlt }]}>
                     <Text style={{ color: t.fg, fontWeight: '600' }}>{money(amt)}</Text>
                   </Pressable>

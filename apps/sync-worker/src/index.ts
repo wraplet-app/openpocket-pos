@@ -1,6 +1,11 @@
 import {
-  SYNC_TABLES, upsertSql, rowValues, pullSql, rowStoreId, type SyncTable,
+  SYNC_TABLES, upsertSql, guardedChildInsertSql, rowValues, pullSql, rowStoreId, type SyncTable,
 } from '@openpocket/database';
+
+/** Public demo shop code (ships inside the app): anyone may pull it, nobody may push. */
+const READ_ONLY_TOKENS = new Set(['XRVK2V3VQP7GFS69']);
+/** Rows stamped further ahead than this would win last-writer-wins forever. */
+const MAX_CLOCK_AHEAD_MS = 5 * 60_000;
 
 export interface Env {
   DB: D1Database;
@@ -43,12 +48,16 @@ export default {
     // Bind a token to a store the first time a device connects. Idempotent for
     // the same (token, store); refuses to point an existing token elsewhere.
     if (url.pathname === '/sync/register' && req.method === 'POST') {
-      const body = await req.json<{ storeId?: string }>().catch(() => ({}));
+      const body = await req.json<{ storeId?: string }>().catch(() => ({} as { storeId?: string }));
       const storeId = body.storeId;
       if (!token || !storeId) return json({ error: 'token and storeId are required' }, 400);
       const existing = await storeForToken(env, token);
       if (existing && existing !== storeId) return json({ error: 'token already bound to another store' }, 409);
       if (!existing) {
+        // A store already linked to a shop code can't be claimed with a new one —
+        // otherwise anyone who learns a store id could read and write its data.
+        const claimed = await env.DB.prepare('SELECT 1 AS x FROM sync_tokens WHERE store_id = ?').bind(storeId).first();
+        if (claimed) return json({ error: 'This shop is already linked to a different shop code. Use "Link a device" with that code.' }, 409);
         await env.DB.prepare('INSERT INTO sync_tokens (token, store_id, created_at) VALUES (?,?,?)')
           .bind(token, storeId, Date.now()).run();
       }
@@ -62,17 +71,25 @@ export default {
     // rows are rejected. Mutable rows resolve by last-writer-wins (in the SQL);
     // append rows are inserted only if absent.
     if (url.pathname === '/sync/push' && req.method === 'POST') {
-      const body = await req.json<{ tables?: Record<string, Row[]> }>().catch(() => ({}));
+      if (READ_ONLY_TOKENS.has(token)) return json({ error: 'the demo shop is read-only' }, 403);
+      const latest = Date.now() + MAX_CLOCK_AHEAD_MS;
+      const body = await req.json<{ tables?: Record<string, Row[]> }>().catch(() => ({} as { tables?: Record<string, Row[]> }));
       const tables = body.tables ?? {};
       let applied = 0;
       for (const t of SYNC_TABLES) {
         const rows = tables[t.name];
         if (!Array.isArray(rows) || rows.length === 0) continue;
-        const stmt = env.DB.prepare(upsertSql(t));
+        const scope = t.scope;
+        const stmt = env.DB.prepare(scope.kind === 'parent' ? guardedChildInsertSql(t) : upsertSql(t));
         const batch = [] as D1PreparedStatement[];
         for (const row of rows) {
-          const owner = rowStoreId(t, row);
-          if (owner !== null && owner !== storeId) continue; // never write another store's data
+          if (!(Number(row[t.timeColumn]) <= latest)) continue; // missing or far-future time
+          if (scope.kind === 'parent') {
+            // child rows: written only if their parent row is this store's
+            batch.push(stmt.bind(...bind([...rowValues(t, row), row[scope.fk] ?? null, storeId])));
+            continue;
+          }
+          if (rowStoreId(t, row) !== storeId) continue; // never write another store's data
           batch.push(stmt.bind(...bind(rowValues(t, row))));
         }
         if (batch.length) { await env.DB.batch(batch); applied += batch.length; }

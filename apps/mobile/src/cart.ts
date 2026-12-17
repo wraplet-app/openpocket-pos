@@ -21,6 +21,7 @@ export const useCart = create<CartState>((set) => ({
     set((s) => {
       const cur = s.items[p.id];
       const qty = Math.min((cur?.quantity ?? 0) + 1, p.stock);
+      if (qty <= 0) return s; // out of stock: never put a 0 (or negative) line in the cart
       return { items: { ...s.items, [p.id]: { product: p, quantity: qty } } };
     }),
   setQty: (id, q) =>

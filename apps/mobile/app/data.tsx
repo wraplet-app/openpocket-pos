@@ -7,8 +7,11 @@ import { useSession } from '../src/session';
 import { exportProducts, exportSales, importProducts, exportFullBackup, restoreFullBackup } from '../src/backup';
 import { useTheme, space, radius, type Theme } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
+import { gated } from '../src/pos/gated';
 
-export default function DataScreen() {
+export default gated('backup', 'Backup & CSV', DataScreen);
+
+function DataScreen() {
   const t = useTheme();
   const router = useRouter();
   const store = useSession((s) => s.store)!;

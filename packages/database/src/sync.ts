@@ -105,9 +105,26 @@ export function upsertSql(t: SyncTable): string {
     return `INSERT INTO ${q(t.name)} (${cols}) VALUES (${ph}) ON CONFLICT(id) DO NOTHING`;
   }
   const setCols = t.columns.filter((c) => c !== 'id').map((c) => `${q(c)}=excluded.${q(c)}`).join(', ');
+  // A row may only be overwritten by a row of the same store, so a pushed id
+  // can never move another store's row into the pusher's store.
+  const sameStore = t.scope.kind === 'column' ? ` AND excluded."store_id" = ${q(t.name)}."store_id"` : '';
   return `INSERT INTO ${q(t.name)} (${cols}) VALUES (${ph}) ON CONFLICT(id) DO UPDATE SET ${setCols} ` +
-    `WHERE excluded."updated_at" > ${q(t.name)}."updated_at" ` +
-    `OR (excluded."updated_at" = ${q(t.name)}."updated_at" AND excluded."version" > ${q(t.name)}."version")`;
+    `WHERE (excluded."updated_at" > ${q(t.name)}."updated_at" ` +
+    `OR (excluded."updated_at" = ${q(t.name)}."updated_at" AND excluded."version" > ${q(t.name)}."version"))${sameStore}`;
+}
+
+/**
+ * Server-side insert for child tables (scope 'parent'): the row is written only
+ * if its parent already belongs to the pushing store. Params: rowValues(t, row)
+ * followed by [parentId, storeId].
+ */
+export function guardedChildInsertSql(t: SyncTable): string {
+  if (t.scope.kind !== 'parent') throw new Error(`${t.name} is not a child table`);
+  const p = t.scope;
+  const cols = t.columns.map(q).join(', ');
+  const ph = t.columns.map(() => '?').join(', ');
+  return `INSERT INTO ${q(t.name)} (${cols}) SELECT ${ph} ` +
+    `WHERE EXISTS (SELECT 1 FROM ${q(p.table)} WHERE "id" = ? AND "store_id" = ?) ON CONFLICT(id) DO NOTHING`;
 }
 
 /** Column values in declared order, for binding to upsertSql. */

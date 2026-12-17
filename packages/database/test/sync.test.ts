@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
   MIGRATIONS, runMigrations, type SqlExecutor,
-  SYNC_TABLES, upsertSql, rowValues, pullSql, changedSinceSql,
+  SYNC_TABLES, upsertSql, guardedChildInsertSql, rowValues, pullSql, changedSinceSql,
 } from '../src/index.ts';
 
 function adapter(db: DatabaseSync): SqlExecutor {
@@ -104,4 +104,33 @@ test('changedSince only returns rows past the cursor', async () => {
   upsert(db, 'products', product('new', 's1', 'New', 100, 300));
   const changed = db.prepare(changedSinceSql(tableOf('products'))).all(200) as any[];
   assert.deepEqual(changed.map((r) => r.id), ['new']);
+});
+
+test('an upsert can never move a row into another store', async () => {
+  const db = await freshDb();
+  upsert(db, 'stores', store('s1', 'Victim', 100));
+  upsert(db, 'stores', store('s2', 'Attacker', 100));
+  upsert(db, 'products', product('p1', 's1', 'Cola', 5000, 100));
+  // same id, other store, far-future timestamp: must be ignored
+  upsert(db, 'products', product('p1', 's2', 'HIJACKED', 1, 9e15));
+  const row = db.prepare(`SELECT store_id, name FROM products WHERE id='p1'`).get() as any;
+  assert.equal(row.store_id, 's1');
+  assert.equal(row.name, 'Cola');
+});
+
+test('guarded child insert only writes when the parent belongs to the store', async () => {
+  const db = await freshDb();
+  upsert(db, 'stores', store('s1', 'Victim', 100));
+  upsert(db, 'stores', store('s2', 'Attacker', 100));
+  db.exec(`INSERT INTO sales (id,store_id,invoice_no,status,subtotal,discount_total,tax_total,grand_total,sold_at,created_at,updated_at,device_id,version)
+           VALUES ('sale1','s1','INV-0001','completed',100,0,0,100,1,1,1,'d1',1)`);
+  const t = tableOf('payments');
+  const pay = (id: string) => ({ id, sale_id: 'sale1', type: 'cash', display_name: null, amount: 100, created_at: 5, device_id: 'd1' });
+  const ins = (row: Record<string, unknown>, storeId: string) =>
+    db.prepare(guardedChildInsertSql(t)).run(...(rowValues(t, row) as (string | number | null)[]), 'sale1', storeId);
+  ins(pay('pay-evil'), 's2'); // attacker store: rejected
+  ins(pay('pay-ok'), 's1');   // owner store: written
+  ins(pay('pay-ok'), 's1');   // replay: no-op
+  const ids = (db.prepare(`SELECT id FROM payments ORDER BY id`).all() as any[]).map((r) => r.id);
+  assert.deepEqual(ids, ['pay-ok']);
 });

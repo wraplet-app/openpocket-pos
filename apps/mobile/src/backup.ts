@@ -82,15 +82,25 @@ export async function restoreFullBackup(): Promise<RestoreResult | null> {
   if (payload?.app !== BACKUP_MAGIC || !payload.tables) throw new Error('Not an OpenPocket backup file');
 
   const db = getDb();
-  const tableNames = Object.keys(payload.tables);
+  // Only restore the same data tables a backup exports (never sync_state, which
+  // holds the cloud server + code, nor _migrations), and only their real columns,
+  // so a crafted file can't point sync at someone else's server or break startup.
+  const known = (await db.getAllAsync<{ name: string }>(TABLES_SQL)).map((r) => r.name);
+  const tableNames = known.filter((t) => Array.isArray(payload.tables![t]));
+  if (tableNames.length === 0) throw new Error('This backup has no OpenPocket data in it');
+  const columnsOf: Record<string, Set<string>> = {};
+  for (const tbl of tableNames) {
+    columnsOf[tbl] = new Set((await db.getAllAsync<{ name: string }>(`PRAGMA table_info("${tbl}")`)).map((c) => c.name));
+  }
   let rows = 0;
   await db.execAsync('PRAGMA foreign_keys = OFF;');
   try {
     await db.withTransactionAsync(async () => {
-      for (const tbl of tableNames) await db.runAsync(`DELETE FROM "${tbl}"`);
+      // Clear every data table, not just those in the file, so nothing old mixes with the restore.
+      for (const tbl of known) await db.runAsync(`DELETE FROM "${tbl}"`);
       for (const tbl of tableNames) {
         for (const row of payload.tables![tbl]!) {
-          const cols = Object.keys(row);
+          const cols = Object.keys(row ?? {}).filter((c) => columnsOf[tbl]!.has(c));
           if (cols.length === 0) continue;
           const colList = cols.map((c) => `"${c}"`).join(',');
           const params = cols.map((c) => row[c] as string | number | null);
@@ -153,13 +163,20 @@ export async function importProducts(store: Store): Promise<ImportResult | null>
       if (!name) { skipped++; continue; }
       const sellingPrice = fromMajorString(row[iSell]?.trim() || '0', dec);
       if (sellingPrice <= 0) { skipped++; continue; }
-      const costPrice = iCost >= 0 ? fromMajorString(row[iCost]?.trim() || '0', dec) : asMinor(0);
-      const taxBps = iTax >= 0 ? Math.max(0, Math.round((parseFloat(row[iTax]?.trim() || '0') || 0) * 100)) : 0;
+      // A blank cost/tax cell means "not given": keep what an existing product has.
+      const costCell = iCost >= 0 ? (row[iCost] ?? '').trim() : '';
+      const taxCell = iTax >= 0 ? (row[iTax] ?? '').trim() : '';
+      const costPrice = costCell ? fromMajorString(costCell, dec) : asMinor(0);
+      const taxBps = taxCell ? Math.max(0, Math.round((parseFloat(taxCell) || 0) * 100)) : 0;
       const openingStock = iStock >= 0 ? Math.max(0, Math.floor(parseFloat(row[iStock]?.trim() || '0') || 0)) : 0;
 
       const existing = barcode ? await findProductByBarcode(store.id, barcode) : null;
       if (existing) {
-        await updateProductFields({ id: existing.id, name, sellingPrice, costPrice, taxBps, barcode });
+        await updateProductFields({
+          id: existing.id, name, sellingPrice, barcode,
+          costPrice: costCell ? costPrice : asMinor(existing.cost_price),
+          taxBps: taxCell ? taxBps : existing.tax_bps,
+        });
         updated++;
       } else {
         await createProduct({ storeId: store.id, name, barcode: barcode || null, imageUri: null, sellingPrice, costPrice, taxBps, openingStock });

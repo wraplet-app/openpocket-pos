@@ -6,6 +6,7 @@
   "description": "Cloudflare Worker + D1 sync backend for OpenPocket POS",
   "scripts": {
     "dev": "wrangler dev",
+    "typecheck": "tsc --noEmit",
     "deploy": "wrangler deploy",
     "db:create": "wrangler d1 create openpocket-production",
     "db:schema": "wrangler d1 execute openpocket-production --remote --file=./schema.sql",

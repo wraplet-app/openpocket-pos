@@ -1,7 +1,15 @@
 import { create } from 'zustand';
-import type { CurrencyConfig } from '@openpocket/pos-core';
+import type { CurrencyConfig } from '@openpocket/types';
 import { getStore, listStores, setCurrentStore, staffCount, type Store, type Staff } from './repos';
 import type { Role } from './roles';
+import { useCart } from './cart';
+import { usePurchaseDraft } from './purchaseDraft';
+
+/** Drop the in-progress bill and restock draft: they belong to one shop and one cashier. */
+function clearWork() {
+  useCart.getState().clear();
+  usePurchaseDraft.getState().reset();
+}
 
 interface SessionState {
   store: Store | null;
@@ -32,11 +40,12 @@ export const useSession = create<SessionState>((set, get) => ({
   switchStore: async (id) => {
     if (id === get().store?.id) return;
     await setCurrentStore(id);
+    clearWork(); // a cart holds this shop's products and prices
     set({ staff: null }); // each shop has its own staff/PINs — re-lock
     await get().load();
   },
   signIn: (staff) => set({ staff }),
-  signOut: () => set({ staff: null }),
+  signOut: () => { clearWork(); set({ staff: null }); },
 }));
 
 /**

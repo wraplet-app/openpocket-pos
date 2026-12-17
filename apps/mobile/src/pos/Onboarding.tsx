@@ -209,6 +209,8 @@ function SetupForm({ t, insets, onCreated }: { t: Theme; insets: { top: number; 
           </>
         )}
       </ScrollView>
+      {/* Opaque strip behind the status bar so form fields don't scroll under the clock. */}
+      <View pointerEvents="none" style={{ position: 'absolute', top: 0, left: 0, right: 0, height: insets.top, backgroundColor: t.bg }} />
     </KeyboardAvoidingView>
   );
 }

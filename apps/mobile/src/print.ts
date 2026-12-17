@@ -2,8 +2,8 @@ import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import * as FileSystem from 'expo-file-system/legacy';
 import { format, type Minor } from '@openpocket/pos-core';
-import { currencyOf, type Store } from './session';
-import { profileOf } from './repos';
+import { currencyOf } from './session';
+import { profileOf, type Store } from './repos';
 import { safeAccent, onAccent, contactLines, shopInitials, DEFAULT_FOOTER, THERMAL_WIDTH_PT } from './branding';
 
 export interface PrintableReceipt {

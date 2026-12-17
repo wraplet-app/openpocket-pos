@@ -13,6 +13,7 @@ import {
 import { useSession } from '../src/session';
 import { useMoney, PAYMENT_LABEL } from '../src/pos/ui';
 import { useTheme, space, radius, type Theme } from '../src/theme';
+import { gated } from '../src/pos/gated';
 
 type Range = 'today' | 'week' | 'month';
 const RANGES: { key: Range; label: string }[] = [
@@ -32,14 +33,16 @@ const PM: Record<string, { icon: keyof typeof Ionicons.glyphMap; color: string }
   credit: { icon: 'time-outline', color: '#f79009' },
 };
 
-export default function Reports() {
+export default gated('reports', 'Reports', Reports);
+
+function Reports() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
   const store = useSession((s) => s.store)!;
   const money = useMoney();
   const [range, setRange] = useState<Range>('today');
-  const [summary, setSummary] = useState<ReportSummary>({ totalSales: 0, transactions: 0, itemsSold: 0, grossProfit: 0, discountTotal: 0 });
+  const [summary, setSummary] = useState<ReportSummary>({ totalSales: 0, transactions: 0, itemsSold: 0, grossProfit: 0, discountTotal: 0, refundTotal: 0 });
   const [payments, setPayments] = useState<PaymentSlice[]>([]);
   const [sellers, setSellers] = useState<BestSeller[]>([]);
   const [lowStock, setLowStock] = useState<LowStockItem[]>([]);

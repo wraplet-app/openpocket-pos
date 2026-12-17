@@ -9,8 +9,11 @@ import { useMoney } from '../src/pos/ui';
 import { Screen, IconButton, listProps } from '../src/pos/Screen';
 import { SearchField, Chip, ChipRow, EmptyState } from '../src/pos/kit';
 import { useTheme, initials, space, radius } from '../src/theme';
+import { gated } from '../src/pos/gated';
 
-export default function Customers() {
+export default gated('customers', 'Customers', Customers);
+
+function Customers() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();

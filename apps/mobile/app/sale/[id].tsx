@@ -1,10 +1,10 @@
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { View, Text, Pressable, StyleSheet } from 'react-native';
 import { showAlert } from '../../src/pos/alert';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { roundHalfAwayFromZero, asMinor, type Minor } from '@openpocket/pos-core';
-import { getSale, processReturn, type SaleDetail, type RefundMethod } from '../../src/repos';
+import { asMinor, type Minor } from '@openpocket/pos-core';
+import { getSale, processReturn, refundFor, type SaleDetail, type RefundMethod } from '../../src/repos';
 import { useSession, useRole } from '../../src/session';
 import { can } from '../../src/roles';
 import { useMoney, PAYMENT_LABEL } from '../../src/pos/ui';
@@ -29,8 +29,16 @@ export default function SaleDetailScreen() {
   const [picks, setPicks] = useState<Record<string, number>>({});
   const [method, setMethod] = useState<RefundMethod>('cash');
   const [busy, setBusy] = useState(false);
+  const busyRef = useRef(false); // state lags a fast double tap; a ref doesn't
 
-  const refresh = useCallback(() => { if (id) getSale(id).then((d) => { setDetail(d); setPicks({}); }); }, [id]);
+  const refresh = useCallback(() => {
+    if (!id) return;
+    getSale(id).then((d) => {
+      setDetail(d); setPicks({});
+      // A credit sale was never paid in cash: refund it against the customer's account.
+      if (d?.header.payment_method === 'credit' && d.header.customer_id) setMethod('account');
+    });
+  }, [id]);
   useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
 
   const setQty = (itemId: string, q: number, max: number) =>
@@ -41,7 +49,7 @@ export default function SaleDetailScreen() {
     return detail.items.reduce((sum, it) => {
       const q = picks[it.id] ?? 0;
       if (q <= 0) return sum;
-      return sum + roundHalfAwayFromZero((it.line_total * q) / it.quantity);
+      return sum + refundFor(detail, it, q).line;
     }, 0);
   }, [detail, picks]);
 
@@ -49,7 +57,8 @@ export default function SaleDetailScreen() {
   const methods = detail?.header.customer_id ? METHODS : METHODS.filter((m) => m.key !== 'account');
 
   const submit = async () => {
-    if (!detail || !anySelected || busy) return;
+    if (!detail || !anySelected || busyRef.current) return;
+    busyRef.current = true;
     setBusy(true);
     try {
       const list = Object.entries(picks).filter(([, q]) => q > 0).map(([saleItemId, quantity]) => ({ saleItemId, quantity }));
@@ -58,7 +67,7 @@ export default function SaleDetailScreen() {
       refresh();
     } catch (e) {
       showAlert('Could not process return', e instanceof Error ? e.message : String(e));
-    } finally { setBusy(false); }
+    } finally { busyRef.current = false; setBusy(false); }
   };
 
   const printable = (): PrintableReceipt | null => {
@@ -123,7 +132,7 @@ export default function SaleDetailScreen() {
           </View>
         )}
         {refundedTotal > 0 && (
-          <View style={[s.refundedTag, { backgroundColor: t.warn + '22' }]}>
+          <View style={[s.refundedTag, { backgroundColor: t.warnSoft }]}>
             <Ionicons name="arrow-undo-outline" size={14} color={t.warn} />
             <Text style={{ color: t.warn, fontWeight: '700', marginLeft: 6 }}>{money(asMinor(refundedTotal))} refunded</Text>
           </View>

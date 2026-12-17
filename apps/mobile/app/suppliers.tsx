@@ -8,8 +8,11 @@ import { useSession } from '../src/session';
 import { Screen, IconButton, listProps } from '../src/pos/Screen';
 import { SearchField, EmptyState } from '../src/pos/kit';
 import { useTheme, initials, space, radius } from '../src/theme';
+import { gated } from '../src/pos/gated';
 
-export default function Suppliers() {
+export default gated('suppliers', 'Suppliers', Suppliers);
+
+function Suppliers() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();
