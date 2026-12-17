@@ -24,7 +24,7 @@ device → server → device round-trip.
 | GET  | `/health` | – | liveness |
 | POST | `/sync/register` | Bearer token | bind a token to a store (idempotent) |
 | POST | `/sync/push` | Bearer token | upsert uploaded rows for the token's store |
-| GET  | `/sync/pull?since=<ms>` | Bearer token | rows changed after the cursor |
+| GET  | `/sync/pull?since=<cursor>` | Bearer token | rows written after the cursor (`server_seq`; an old app's ms timestamp is still accepted) |
 
 Auth is a per-store **Bearer token**; the app generates one and the shopkeeper
 shares it across their own devices. A token maps to exactly one store; a device
@@ -63,10 +63,15 @@ curl http://127.0.0.1:8787/health
 
 ## Notes / ceilings
 
-- Sync cursors are row timestamps with a 30s overlap, so brief clock skew
-  between phones can only re-send a row (idempotent), never drop one. If you
-  ever run many devices with badly unsynced clocks, switch to a server-assigned
-  sequence column.
+- The pull cursor is `server_seq`, a counter the Worker bumps once per write
+  batch and stamps on every row it writes, so a phone that pushes late (offline,
+  or a wrong clock) can't hide rows from other devices. Seqs start at 2^51 + 2^16,
+  far above any ms timestamp, so a cursor below 2^50 is an old app's timestamp:
+  answered by row time and handed back a seq cursor. Any manual SQL that edits
+  synced rows must also set `server_seq = (SELECT n FROM sync_seq)` after
+  `UPDATE sync_seq SET n = n + 1`, or devices already synced won't pull it.
+- The push cursor (device side) is still a local row timestamp with a 30s
+  overlap; it only reads the phone's own DB.
 - `push` sends changed rows in one request. Fine for a shop's volume; chunk it
   if a single device ever has many thousands of unsynced rows.
 - Product **images** are local files (not synced). Sync carries the catalog,

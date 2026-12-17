@@ -7,17 +7,21 @@
  *    them locally (last-writer-wins for mutable rows, insert-if-absent for
  *    append rows — the same SQL the server uses).
  *
- * Cursors are row timestamps with a safety overlap, so brief clock skew between
- * a shop's phones can only ever re-send a row (idempotent), never drop one.
- * ponytail: timestamp cursor + overlap. Swap to a server sequence column only
- * if you ever run many devices with badly unsynced clocks.
+ * The push cursor is a local row timestamp with a safety overlap (it only
+ * reads this phone's own DB). The pull cursor is the server's write sequence
+ * (server_seq), so rows pushed late by a phone that was offline are never
+ * skipped; a cursor saved by an older app version is an ms timestamp and still
+ * gets the overlap until the server hands back a seq.
+ *
+ * A device may hold several shops but syncs only the one its token is bound to
+ * (sync_state.store_id): push and restore never touch the other shops.
  */
 import {
-  SYNC_TABLES, upsertSql, rowValues, changedSinceSql, type SyncTable,
+  SYNC_TABLES, upsertSql, rowValues, changedSinceSql, deleteStoreRowsSql, isSeqCursor,
 } from '@openpocket/database';
 import * as Crypto from 'expo-crypto';
 import { getDb } from './db';
-import { getStore } from './repos';
+import { getStore, setCurrentStore } from './repos';
 
 const OVERLAP_MS = 30_000;
 
@@ -66,11 +70,13 @@ export interface SyncState {
   last_pushed_at: number;
   last_pulled_at: number;
   last_synced_at: number | null;
+  /** The shop the token is bound to; null until the first sync records it. */
+  store_id: string | null;
 }
 
 export async function getSyncState(): Promise<SyncState> {
-  const row = await getDb().getFirstAsync<SyncState>('SELECT server_url, token, last_pushed_at, last_pulled_at, last_synced_at FROM sync_state WHERE id = 1');
-  return row ?? { server_url: null, token: null, last_pushed_at: 0, last_pulled_at: 0, last_synced_at: null };
+  const row = await getDb().getFirstAsync<SyncState>('SELECT server_url, token, last_pushed_at, last_pulled_at, last_synced_at, store_id FROM sync_state WHERE id = 1');
+  return row ?? { server_url: null, token: null, last_pushed_at: 0, last_pulled_at: 0, last_synced_at: null, store_id: null };
 }
 
 export function isConfigured(s: SyncState): boolean {
@@ -88,7 +94,7 @@ export async function saveSyncConfig(serverUrl: string, token: string): Promise<
  */
 export async function disconnectSync(forgetCode = false): Promise<void> {
   await getDb().runAsync(
-    `UPDATE sync_state SET server_url = NULL, ${forgetCode ? 'token = NULL, ' : ''}last_pushed_at = 0, last_pulled_at = 0, last_synced_at = NULL WHERE id = 1`,
+    `UPDATE sync_state SET server_url = NULL, ${forgetCode ? 'token = NULL, store_id = NULL, ' : ''}last_pushed_at = 0, last_pulled_at = 0, last_synced_at = NULL WHERE id = 1`,
   );
 }
 
@@ -109,7 +115,8 @@ async function register(base: string, token: string, storeId: string): Promise<v
   await api(base, '/sync/register', token, { method: 'POST', body: JSON.stringify({ storeId }) });
 }
 
-async function pushChanges(base: string, token: string, since: number): Promise<number> {
+/** Push the bound store's local rows changed since the cursor (never other shops'). */
+async function pushChanges(base: string, token: string, storeId: string, since: number): Promise<number> {
   const db = getDb();
   const tables: Record<string, unknown[]> = {};
   // Never advance the cursor past our own clock: rows pulled from a device whose
@@ -118,7 +125,7 @@ async function pushChanges(base: string, token: string, since: number): Promise<
   let maxTime = since;
   const from = Math.max(0, since - OVERLAP_MS);
   for (const t of SYNC_TABLES) {
-    const rows = await db.getAllAsync<Record<string, unknown>>(changedSinceSql(t), [from]);
+    const rows = await db.getAllAsync<Record<string, unknown>>(changedSinceSql(t), [storeId, from]);
     if (rows.length === 0) continue;
     tables[t.name] = rows;
     for (const r of rows) {
@@ -133,17 +140,18 @@ async function pushChanges(base: string, token: string, since: number): Promise<
 
 /**
  * Apply a server pull payload locally (FK off; parents-before-children order).
- * With `replace`, synced tables are wiped first in the SAME transaction, so a
- * failed pull leaves the device's data untouched instead of empty.
+ * With `replaceStoreId`, that one store's synced rows are wiped first in the
+ * SAME transaction, so a failed pull leaves the device's data untouched
+ * instead of empty. Other shops on the device are never touched.
  */
-async function applyPull(payload: { tables: Record<string, Record<string, unknown>[]> }, replace = false): Promise<number> {
+async function applyPull(payload: { tables: Record<string, Record<string, unknown>[]> }, replaceStoreId?: string): Promise<number> {
   const db = getDb();
   let applied = 0;
   await db.execAsync('PRAGMA foreign_keys = OFF;');
   try {
     await db.withTransactionAsync(async () => {
-      if (replace) {
-        for (let i = SYNC_TABLES.length - 1; i >= 0; i--) await db.runAsync(`DELETE FROM "${SYNC_TABLES[i]!.name}"`);
+      if (replaceStoreId) {
+        for (let i = SYNC_TABLES.length - 1; i >= 0; i--) await db.runAsync(deleteStoreRowsSql(SYNC_TABLES[i]!), [replaceStoreId]);
       }
       for (const t of SYNC_TABLES) {
         const rows = payload.tables[t.name];
@@ -162,7 +170,8 @@ async function applyPull(payload: { tables: Record<string, Record<string, unknow
 }
 
 async function pullChanges(base: string, token: string, since: number): Promise<number> {
-  const from = Math.max(0, since - OVERLAP_MS);
+  // A seq cursor is exact; an old timestamp cursor keeps the clock-skew overlap.
+  const from = isSeqCursor(since) ? since : Math.max(0, since - OVERLAP_MS);
   const payload = await api(base, `/sync/pull?since=${from}`, token, { method: 'GET' });
   await applyPull(payload);
   return typeof payload.cursor === 'number' ? payload.cursor : since;
@@ -170,22 +179,25 @@ async function pullChanges(base: string, token: string, since: number): Promise<
 
 export interface SyncResult { pushedCursor: number; pulledCursor: number; at: number }
 
-/** Full reconcile for the device already bound to this store: push then pull. */
+/**
+ * Full reconcile of the shop the token is bound to (whichever shop is open):
+ * push then pull. The first sync binds the token to the open shop.
+ */
 export async function syncNow(): Promise<SyncResult> {
   const state = await getSyncState();
   if (!isConfigured(state)) throw new Error('Cloud sync is not set up yet');
-  const store = await getStore();
-  if (!store) throw new Error('No store to sync');
+  const storeId = state.store_id ?? (await getStore())?.id;
+  if (!storeId) throw new Error('No store to sync');
   const base = state.server_url!;
   const token = state.token!;
 
-  await register(base, token, store.id);
-  const pushedCursor = await pushChanges(base, token, state.last_pushed_at);
+  await register(base, token, storeId);
+  const pushedCursor = await pushChanges(base, token, storeId, state.last_pushed_at);
   const pulledCursor = await pullChanges(base, token, state.last_pulled_at);
   const at = Date.now();
   await getDb().runAsync(
-    'UPDATE sync_state SET last_pushed_at = ?, last_pulled_at = ?, last_synced_at = ? WHERE id = 1',
-    [pushedCursor, pulledCursor, at],
+    'UPDATE sync_state SET last_pushed_at = ?, last_pulled_at = ?, last_synced_at = ?, store_id = ? WHERE id = 1',
+    [pushedCursor, pulledCursor, at, storeId],
   );
   return { pushedCursor, pulledCursor, at };
 }
@@ -194,12 +206,18 @@ export async function syncNow(): Promise<SyncResult> {
 export async function turnOnCloudBackup(): Promise<SyncResult> {
   if (!hasHostedSync()) throw new Error('Hosted cloud backup is not set up in this build.');
   const state = await getSyncState();
+  const open = await getStore();
+  // One sync state per device: the kept code belongs to its own shop.
+  // ponytail: one synced shop per device; per-shop sync_state rows if owners need several backed up.
+  if (state.token && state.store_id && open && state.store_id !== open.id) {
+    throw new Error('Cloud backup on this phone belongs to another of your shops. Switch to that shop to turn it back on.');
+  }
   const token = state.token ?? newShopCode();
   await saveSyncConfig(DEFAULT_SYNC_URL, token);
   return syncNow();
 }
 
-/** Link this device to an existing shop using its code (destructive: replaces local data). */
+/** Link this device to an existing shop using its code (replaces this device's copy of that shop). */
 export async function linkDeviceByCode(code: string): Promise<number> {
   if (!hasHostedSync()) throw new Error('Hosted cloud backup is not set up in this build.');
   const token = normalizeCode(code);
@@ -217,31 +235,50 @@ export async function getShopCode(): Promise<string | null> {
 export const DEMO_SHOP_CODE = 'XRVK2V3VQP7GFS69';
 
 /**
- * Pull the public demo store onto this device as a LOCAL sandbox copy, then
- * disconnect sync so a tester's edits stay local and never touch the shared
+ * Pull the public demo store onto this device as a LOCAL sandbox copy, without
+ * connecting sync, so a tester's edits stay local and never touch the shared
  * demo. Returns the number of records pulled.
  */
 export async function loadDemoShop(): Promise<number> {
   if (!hasHostedSync()) throw new Error('The demo store needs a configured backend.');
-  const n = await restoreFromCloud(DEFAULT_SYNC_URL, DEMO_SHOP_CODE);
-  await disconnectSync(true); // never reuse the public demo code for this device's own backup
-  return n;
+  // Never saved as this device's sync config: the public demo code must not
+  // replace (or become) the owner's own shop code.
+  const { applied } = await pullStore(DEFAULT_SYNC_URL, DEMO_SHOP_CODE);
+  return applied;
 }
 
 /**
- * Adopt a store from the cloud onto a fresh/second device: wipe local synced
- * data, pull everything for the token's store, and save the config. Destructive
- * — the UI confirms first. Caller reloads the session afterward.
+ * Pull a whole store and replace this device's copy of it (other shops stay),
+ * then make it the open shop.
+ */
+async function pullStore(base: string, token: string) {
+  // Verify the token resolves to a store before wiping anything.
+  const payload = await api(base, '/sync/pull?since=0', token, { method: 'GET' });
+  const storeId = payload?.tables?.stores?.[0]?.id as string | undefined;
+  if (!storeId) throw new Error('That shop has no data in the cloud yet.');
+  const applied = await applyPull(payload, storeId);
+  await setCurrentStore(storeId);
+  const cursor = typeof payload.cursor === 'number' ? payload.cursor : 0;
+  return { applied, storeId, cursor };
+}
+
+/**
+ * Adopt a store from the cloud onto this device: replace this device's copy of
+ * the token's store with the cloud's, and make it the synced shop. Other shops
+ * on the phone are kept (they stop syncing if one was). Destructive for that
+ * store — the UI confirms first. Caller reloads the session afterward.
  */
 export async function restoreFromCloud(serverUrl: string, token: string): Promise<number> {
   const base = serverUrl.trim().replace(/\/+$/, '');
   const tk = token.trim();
-  // Verify the token resolves to a store before wiping anything.
-  const payload = await api(base, '/sync/pull?since=0', tk, { method: 'GET' });
-  const db = getDb();
-  const applied = await applyPull(payload, true);
-  const cursor = typeof payload.cursor === 'number' ? payload.cursor : Date.now();
+  const { applied, storeId, cursor } = await pullStore(base, tk);
   await saveSyncConfig(base, tk);
-  await db.runAsync('UPDATE sync_state SET last_pulled_at = ?, last_synced_at = ? WHERE id = 1', [cursor, Date.now()]);
+  // Everything local for this shop now came from the server, so only edits
+  // from here on need pushing (the old push cursor was another shop's).
+  const now = Date.now();
+  await getDb().runAsync(
+    'UPDATE sync_state SET store_id = ?, last_pushed_at = ?, last_pulled_at = ?, last_synced_at = ? WHERE id = 1',
+    [storeId, now, cursor, now],
+  );
   return applied;
 }

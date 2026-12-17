@@ -1,5 +1,5 @@
 import {
-  SYNC_TABLES, upsertSql, guardedChildInsertSql, rowValues, pullSql, rowStoreId, type SyncTable,
+  SYNC_TABLES, upsertSql, guardedChildInsertSql, rowValues, pullSql, rowStoreId, isSeqCursor, BUMP_SEQ_SQL, SEQ_START,
 } from '@openpocket/database';
 
 /** Public demo shop code (ships inside the app): anyone may pull it, nobody may push. */
@@ -69,7 +69,9 @@ export default {
 
     // Upsert rows uploaded by a device. Parents before children; cross-store
     // rows are rejected. Mutable rows resolve by last-writer-wins (in the SQL);
-    // append rows are inserted only if absent.
+    // append rows are inserted only if absent. Each table's batch is one
+    // transaction that first bumps sync_seq, so every row it writes gets a seq
+    // higher than anything already committed (the pull cursor).
     if (url.pathname === '/sync/push' && req.method === 'POST') {
       if (READ_ONLY_TOKENS.has(token)) return json({ error: 'the demo shop is read-only' }, 403);
       const latest = Date.now() + MAX_CLOCK_AHEAD_MS;
@@ -80,7 +82,7 @@ export default {
         const rows = tables[t.name];
         if (!Array.isArray(rows) || rows.length === 0) continue;
         const scope = t.scope;
-        const stmt = env.DB.prepare(scope.kind === 'parent' ? guardedChildInsertSql(t) : upsertSql(t));
+        const stmt = env.DB.prepare(scope.kind === 'parent' ? guardedChildInsertSql(t) : upsertSql(t, true));
         const batch = [] as D1PreparedStatement[];
         for (const row of rows) {
           if (!(Number(row[t.timeColumn]) <= latest)) continue; // missing or far-future time
@@ -92,26 +94,35 @@ export default {
           if (rowStoreId(t, row) !== storeId) continue; // never write another store's data
           batch.push(stmt.bind(...bind(rowValues(t, row))));
         }
-        if (batch.length) { await env.DB.batch(batch); applied += batch.length; }
+        if (batch.length) { await env.DB.batch([env.DB.prepare(BUMP_SEQ_SQL), ...batch]); applied += batch.length; }
       }
       return json({ ok: true, applied, serverTime: Date.now() });
     }
 
-    // Return this store's rows changed after `since`. The cursor is the newest
-    // row time seen, so the device asks for strictly newer rows next time.
+    // Return this store's rows written after `since`. The cursor is the highest
+    // server_seq returned, so the device asks for strictly newer writes next
+    // time, however wrong the pushing device's clock was. A `since` below
+    // SEQ_FLOOR is an old app's ms-timestamp cursor (or 0): answered by row time
+    // (plus all rows written since the switch) and handed back a seq cursor of
+    // at least SEQ_START — safe, since every seq-stamped row is above it and
+    // this read included them all. All tables are read in ONE batch (one
+    // transaction), so a push landing mid-pull can't leave a gap behind the cursor.
     if (url.pathname === '/sync/pull' && req.method === 'GET') {
       const since = Number(url.searchParams.get('since') ?? '0') || 0;
+      const legacy = !isSeqCursor(since);
+      const results = await env.DB.batch<Row>(
+        SYNC_TABLES.map((t) => env.DB.prepare(pullSql(t, legacy)).bind(storeId, since)),
+      );
       const out: Record<string, Row[]> = {};
-      let cursor = since;
-      for (const t of SYNC_TABLES) {
-        const res = await env.DB.prepare(pullSql(t)).bind(storeId, since).all<Row>();
-        const rows = res.results ?? [];
+      let cursor = legacy ? SEQ_START : since;
+      SYNC_TABLES.forEach((t, i) => {
+        const rows = results[i]?.results ?? [];
         out[t.name] = rows;
         for (const r of rows) {
-          const ts = Number(r[(t as SyncTable).timeColumn]);
-          if (Number.isFinite(ts) && ts > cursor) cursor = ts;
+          const seq = Number(r.server_seq);
+          if (Number.isFinite(seq) && seq > cursor) cursor = seq;
         }
-      }
+      });
       return json({ ok: true, tables: out, cursor });
     }
 

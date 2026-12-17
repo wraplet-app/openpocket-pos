@@ -9,6 +9,16 @@ CREATE TABLE IF NOT EXISTS sync_tokens (
 );
 CREATE INDEX IF NOT EXISTS idx_sync_tokens_store ON sync_tokens(store_id);
 
+-- Pull cursor. Every push batch bumps n once and stamps the rows it writes with
+-- it (server_seq), so pulls page on server order, not device clocks. Starts at
+-- 2^51 + 2^16 (SEQ_START), far above any ms timestamp, so old apps' timestamp
+-- cursors stay readable. Rows from before server_seq default to 2^51.
+CREATE TABLE IF NOT EXISTS sync_seq (
+  id INTEGER PRIMARY KEY CHECK (id = 1),
+  n  INTEGER NOT NULL
+);
+INSERT OR IGNORE INTO sync_seq (id, n) VALUES (1, 2251799813750784);
+
 CREATE TABLE IF NOT EXISTS stores (
   id                TEXT PRIMARY KEY,
   name              TEXT NOT NULL,
@@ -31,7 +41,8 @@ CREATE TABLE IF NOT EXISTS stores (
   created_at        INTEGER NOT NULL,
   updated_at        INTEGER NOT NULL,
   device_id         TEXT NOT NULL,
-  version           INTEGER NOT NULL DEFAULT 1
+  version           INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 
 CREATE TABLE IF NOT EXISTS categories (
@@ -42,9 +53,11 @@ CREATE TABLE IF NOT EXISTS categories (
   created_at  INTEGER NOT NULL,
   updated_at  INTEGER NOT NULL,
   device_id   TEXT NOT NULL,
-  version     INTEGER NOT NULL DEFAULT 1
+  version     INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_categories_sync ON categories(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_categories_seq ON categories(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS suppliers (
   id          TEXT PRIMARY KEY,
@@ -58,9 +71,11 @@ CREATE TABLE IF NOT EXISTS suppliers (
   updated_at  INTEGER NOT NULL,
   deleted_at  INTEGER,
   device_id   TEXT NOT NULL,
-  version     INTEGER NOT NULL DEFAULT 1
+  version     INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_suppliers_sync ON suppliers(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_suppliers_seq ON suppliers(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS staff (
   id          TEXT PRIMARY KEY,
@@ -74,9 +89,11 @@ CREATE TABLE IF NOT EXISTS staff (
   updated_at  INTEGER NOT NULL,
   deleted_at  INTEGER,
   device_id   TEXT NOT NULL,
-  version     INTEGER NOT NULL DEFAULT 1
+  version     INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_staff_sync ON staff(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_staff_seq ON staff(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS customers (
   id          TEXT PRIMARY KEY,
@@ -90,9 +107,11 @@ CREATE TABLE IF NOT EXISTS customers (
   updated_at  INTEGER NOT NULL,
   deleted_at  INTEGER,
   device_id   TEXT NOT NULL,
-  version     INTEGER NOT NULL DEFAULT 1
+  version     INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_customers_sync ON customers(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_customers_seq ON customers(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS products (
   id                  TEXT PRIMARY KEY,
@@ -113,9 +132,11 @@ CREATE TABLE IF NOT EXISTS products (
   updated_at          INTEGER NOT NULL,
   deleted_at          INTEGER,
   device_id           TEXT NOT NULL,
-  version             INTEGER NOT NULL DEFAULT 1
+  version             INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_products_sync ON products(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_products_seq ON products(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS sales (
   id             TEXT PRIMARY KEY,
@@ -134,9 +155,11 @@ CREATE TABLE IF NOT EXISTS sales (
   created_at     INTEGER NOT NULL,
   updated_at     INTEGER NOT NULL,
   device_id      TEXT NOT NULL,
-  version        INTEGER NOT NULL DEFAULT 1
+  version        INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_sales_sync ON sales(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_sales_seq ON sales(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS sale_items (
   id                    TEXT PRIMARY KEY,
@@ -151,9 +174,11 @@ CREATE TABLE IF NOT EXISTS sale_items (
   tax                   INTEGER NOT NULL DEFAULT 0,
   line_total            INTEGER NOT NULL,
   created_at            INTEGER NOT NULL,
-  device_id             TEXT NOT NULL
+  device_id             TEXT NOT NULL,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_sale_items_sale ON sale_items(sale_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_sale_items_seq ON sale_items(server_seq);
 
 CREATE TABLE IF NOT EXISTS payments (
   id           TEXT PRIMARY KEY,
@@ -162,9 +187,11 @@ CREATE TABLE IF NOT EXISTS payments (
   display_name TEXT,
   amount       INTEGER NOT NULL,
   created_at   INTEGER NOT NULL,
-  device_id    TEXT NOT NULL
+  device_id    TEXT NOT NULL,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_payments_sale ON payments(sale_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_payments_seq ON payments(server_seq);
 
 CREATE TABLE IF NOT EXISTS stock_movements (
   id             TEXT PRIMARY KEY,
@@ -176,9 +203,11 @@ CREATE TABLE IF NOT EXISTS stock_movements (
   reference_id   TEXT,
   note           TEXT,
   created_at     INTEGER NOT NULL,
-  device_id      TEXT NOT NULL
+  device_id      TEXT NOT NULL,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_stock_movements_sync ON stock_movements(store_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_stock_movements_seq ON stock_movements(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS customer_ledger (
   id             TEXT PRIMARY KEY,
@@ -190,9 +219,11 @@ CREATE TABLE IF NOT EXISTS customer_ledger (
   reference_id   TEXT,
   note           TEXT,
   created_at     INTEGER NOT NULL,
-  device_id      TEXT NOT NULL
+  device_id      TEXT NOT NULL,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_sync ON customer_ledger(store_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_customer_ledger_seq ON customer_ledger(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS returns (
   id            TEXT PRIMARY KEY,
@@ -207,9 +238,11 @@ CREATE TABLE IF NOT EXISTS returns (
   created_at    INTEGER NOT NULL,
   updated_at    INTEGER NOT NULL,
   device_id     TEXT NOT NULL,
-  version       INTEGER NOT NULL DEFAULT 1
+  version       INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_returns_sync ON returns(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_returns_seq ON returns(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS return_items (
   id                    TEXT PRIMARY KEY,
@@ -223,9 +256,11 @@ CREATE TABLE IF NOT EXISTS return_items (
   tax                   INTEGER NOT NULL DEFAULT 0,
   line_total            INTEGER NOT NULL,
   created_at            INTEGER NOT NULL,
-  device_id             TEXT NOT NULL
+  device_id             TEXT NOT NULL,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_return_items_return ON return_items(return_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_return_items_seq ON return_items(server_seq);
 
 CREATE TABLE IF NOT EXISTS purchases (
   id           TEXT PRIMARY KEY,
@@ -239,9 +274,11 @@ CREATE TABLE IF NOT EXISTS purchases (
   created_at   INTEGER NOT NULL,
   updated_at   INTEGER NOT NULL,
   device_id    TEXT NOT NULL,
-  version      INTEGER NOT NULL DEFAULT 1
+  version      INTEGER NOT NULL DEFAULT 1,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_purchases_sync ON purchases(store_id, updated_at);
+CREATE INDEX IF NOT EXISTS idx_purchases_seq ON purchases(store_id, server_seq);
 
 CREATE TABLE IF NOT EXISTS purchase_items (
   id                    TEXT PRIMARY KEY,
@@ -252,6 +289,8 @@ CREATE TABLE IF NOT EXISTS purchase_items (
   quantity              INTEGER NOT NULL,
   line_total            INTEGER NOT NULL,
   created_at            INTEGER NOT NULL,
-  device_id             TEXT NOT NULL
+  device_id             TEXT NOT NULL,
+  server_seq INTEGER NOT NULL DEFAULT 2251799813685248
 );
 CREATE INDEX IF NOT EXISTS idx_purchase_items_purchase ON purchase_items(purchase_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_purchase_items_seq ON purchase_items(server_seq);

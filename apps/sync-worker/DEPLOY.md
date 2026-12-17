@@ -61,21 +61,60 @@ curl https://openpocket-sync.<your-subdomain>.workers.dev/health
 # -> {"ok":true,"service":"openpocket-sync","tables":N}
 ```
 
+## Upgrading an existing database (migrations)
+
+`schema.sql` is always the **current** full schema: a database created from it
+needs no migrations. A database created from an older `schema.sql` gets the
+files in [`migrations/`](./migrations) run once each, in order, **before** the
+Worker that needs them is deployed.
+
+| File | Adds | Needed by |
+|------|------|-----------|
+| `0001_server_seq.sql` | `sync_seq` counter + `server_seq` column on every synced table (backfilled to 2^51) + indexes | Worker with the `server_seq` pull cursor |
+
+### 0001: server-assigned pull cursor
+
+Order matters — the new Worker writes `server_seq` and fails on a database
+without it. The old Worker keeps working on the migrated database (new rows just
+get the default seq), so migrating first is safe.
+
+```bash
+cd apps/sync-worker
+
+# 0. (optional) back up first
+npx wrangler d1 export openpocket-production --remote --output=backup-before-0001.sql
+
+# 1. Check it isn't applied yet: this must FAIL with "no such column".
+npx wrangler d1 execute openpocket-production --remote --command="SELECT server_seq FROM stores LIMIT 1"
+
+# 2. Migrate. Run ONCE: ALTER TABLE ... ADD COLUMN errors if repeated.
+pnpm db:migrate:0001
+
+# 3. Deploy the Worker that pages pulls on server_seq.
+pnpm deploy
+
+# 4. Verify: n starts at 2251799813750784 and grows by one per push batch.
+npx wrangler d1 execute openpocket-production --remote --command="SELECT n FROM sync_seq"
+```
+
+App compatibility: no app update is required. Old app versions send their
+ms-timestamp cursor; the Worker answers it by row time (plus every row written
+since the switch) and returns a seq cursor, which they then send back as is.
+The app update (exact seq cursor, store-scoped push/restore) works against the
+old and the new Worker alike, so it can ship before or after step 3.
+
+Manual SQL that edits synced rows (like `demo-update.sql`) must now also bump
+the cursor, or devices that already synced won't pull the edit:
+
+```sql
+UPDATE sync_seq SET n = n + 1;
+UPDATE products SET ..., server_seq = (SELECT n FROM sync_seq) WHERE ...;
+```
+
 ## Before the public launch (not needed for your own device test)
 
 Right now any device that knows a shop code can sync — access is gated only by
-the app's paywall, not the server. Before opening sync to the public, add
-**server-side entitlement verification** so non-subscribers can't use the
-backend for free:
-
-1. In `src/index.ts`, on `/sync/register` and `/sync/push`, verify the device's
-   subscription with the **Google Play Developer API**
-   (`purchases.subscriptionsv2.get`) — and the equivalent App Store Server API
-   on iOS — and confirm the `cloud_sync_monthly` subscription is active before
-   binding/writing.
-2. Store the Google service-account credentials (and App Store issuer key) as
-   Worker secrets, e.g. `npx wrangler secret put PLAY_SERVICE_ACCOUNT_JSON`.
-3. Send the store purchase token from the device alongside the shop token.
-
-This pairs with hardening the shop code to `expo-crypto` random bytes (see the
-`ponytail` note in `apps/mobile/src/sync.ts`).
+the app's paywall, not the server. See
+[`SUBSCRIPTION-VALIDATION.md`](./SUBSCRIPTION-VALIDATION.md) for the options to
+verify the Google Play subscription on the server, the secrets each needs, and
+the decisions the owner has to make. Nothing there is implemented yet.

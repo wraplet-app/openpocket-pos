@@ -20,6 +20,8 @@ function CloudSync() {
   const t = useTheme();
   const router = useRouter();
   const reload = useSession((s) => s.load);
+  const openStoreId = useSession((s) => s.store?.id);
+  const stores = useSession((s) => s.stores);
   const hosted = hasHostedSync();
   const [state, setState] = useState<SyncState | null>(null);
   const [url, setUrl] = useState('');
@@ -42,6 +44,9 @@ function CloudSync() {
 
   const connected = state ? isConfigured(state) : false;
   const shopCode = state?.token ? formatCode(state.token) : '';
+  // Sync follows one shop per device; say so when another shop is open.
+  const syncedElsewhere = state?.store_id && state.store_id !== openStoreId
+    ? stores.find((x) => x.id === state.store_id)?.name ?? 'another shop' : null;
 
   const run = async (key: string, fn: () => Promise<void>) => {
     if (busy) return;
@@ -62,7 +67,7 @@ function CloudSync() {
   };
   const link = () => {
     if (!linkCode.trim()) { showAlert('Enter a shop code', 'Paste the code shown on your other device.'); return; }
-    showAlert('Link this device?', 'This REPLACES all data on this device with the shop from the cloud. Use it on a new or spare phone.', [
+    showAlert('Link this device?', 'Adds the shop from the cloud to this device, replacing any copy of it already here. Your other shops stay, but only the linked shop syncs.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Replace & link', style: 'destructive', onPress: () => run('link', async () => {
         const n = await linkDeviceByCode(linkCode);
@@ -81,7 +86,7 @@ function CloudSync() {
   });
   const restore = () => {
     if (!url.trim() || !token.trim()) { showAlert('Missing details', 'Enter the server URL and the token from your other device.'); return; }
-    showAlert('Restore from cloud', 'This REPLACES all data on this device with the store from the cloud.', [
+    showAlert('Restore from cloud', 'Adds the store from the cloud to this device, replacing any copy of it already here. Your other shops stay, but only this store syncs.', [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Replace & pull', style: 'destructive', onPress: () => run('restore', async () => {
         const n = await restoreFromCloud(url, token);
@@ -130,7 +135,7 @@ function CloudSync() {
         <View style={{ marginLeft: space.md, flex: 1 }}>
           <Text style={{ color: connected ? t.accentFg : t.fg, fontWeight: '800', fontSize: 16 }}>{connected ? 'Backed up' : 'Not backed up'}</Text>
           <Text style={{ color: connected ? t.accentFg : t.muted, opacity: connected ? 0.9 : 1, fontSize: 12, marginTop: 2 }}>
-            {connected ? (state?.last_synced_at ? `Last synced ${new Date(state.last_synced_at).toLocaleString()}` : 'Not synced yet') : 'Keep this shop safe and synced across your devices'}
+            {connected ? (syncedElsewhere ? `Backing up “${syncedElsewhere}”, not this shop. ` : '') + (state?.last_synced_at ? `Last synced ${new Date(state.last_synced_at).toLocaleString()}` : 'Not synced yet') : 'Keep this shop safe and synced across your devices'}
           </Text>
         </View>
       </View>

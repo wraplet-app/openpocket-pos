@@ -10,7 +10,8 @@
     "deploy": "wrangler deploy",
     "db:create": "wrangler d1 create openpocket-production",
     "db:schema": "wrangler d1 execute openpocket-production --remote --file=./schema.sql",
-    "db:schema:local": "wrangler d1 execute openpocket-production --local --file=./schema.sql"
+    "db:schema:local": "wrangler d1 execute openpocket-production --local --file=./schema.sql",
+    "db:migrate:0001": "wrangler d1 execute openpocket-production --remote --file=./migrations/0001_server_seq.sql"
   },
   "dependencies": {
     "@openpocket/database": "workspace:*"

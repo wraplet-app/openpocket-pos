@@ -7,9 +7,17 @@
  *  - 'mutable'  rows carry updated_at + version → last-writer-wins on upsert.
  *  - 'append'   rows (events/ledger lines) are immutable → insert-if-absent by id.
  *
- * A device holds exactly one store, so on PULL we scope every table to the
- * token's store: directly by store_id, by id for the stores row itself, or via
- * the parent for child tables that have no store_id column.
+ * Every read is scoped to one store: directly by store_id, by id for the
+ * stores row itself, or via the parent for child tables that have no store_id
+ * column. A device may hold several shops but syncs only the one its token is
+ * bound to.
+ *
+ * Pull cursor: the server stamps every row it writes with `server_seq`, a
+ * global counter bumped once per write transaction (see `sync_seq` in the
+ * Worker's schema.sql). Device clocks can't lose rows that way: a phone that
+ * was offline for an hour still gets a fresh, higher seq when it finally pushes.
+ * Seqs live far above any ms timestamp (SEQ_FLOOR), so the one `since` number
+ * tells an old app's timestamp cursor from a seq cursor.
  */
 
 export type SyncMode = 'mutable' | 'append';
@@ -93,18 +101,36 @@ export const SYNC_TABLES: readonly SyncTable[] = [
 
 const q = (id: string) => `"${id}"`;
 
+/** server_seq of rows written before the seq cursor existed (the column default). 2^51. */
+export const SEQ_BACKFILL = 2 ** 51;
+/**
+ * The counter's start value: every row written through the seq-aware Worker
+ * has a seq above it. The 2^16 gap over SEQ_BACKFILL is wider than the 30 000
+ * an old app subtracts from its cursor, so its overlap never re-reaches
+ * backfilled rows.
+ */
+export const SEQ_START = SEQ_BACKFILL + 2 ** 16;
+/** A pull cursor at or above this is a server_seq; below it, an ms timestamp (old apps). 2^50 ≈ year 37,600. */
+export const SEQ_FLOOR = 2 ** 50;
+export const isSeqCursor = (cursor: number) => cursor >= SEQ_FLOOR;
+/** Server: run first in every write batch, so all rows of that batch share a fresh seq. */
+export const BUMP_SEQ_SQL = 'UPDATE "sync_seq" SET "n" = "n" + 1';
+const SEQ_NOW = '(SELECT "n" FROM "sync_seq")';
+
 /**
  * Upsert one row. Mutable tables overwrite only when the incoming row is newer
  * (updated_at, then version) — otherwise the existing row wins. Append tables
  * never overwrite (immutable), so a replayed event is a no-op.
  */
-export function upsertSql(t: SyncTable): string {
-  const cols = t.columns.map(q).join(', ');
-  const ph = t.columns.map(() => '?').join(', ');
+export function upsertSql(t: SyncTable, server = false): string {
+  // On the server every written row also takes the batch's server_seq.
+  const cols = t.columns.map(q).join(', ') + (server ? ', "server_seq"' : '');
+  const ph = t.columns.map(() => '?').join(', ') + (server ? `, ${SEQ_NOW}` : '');
   if (t.mode === 'append') {
     return `INSERT INTO ${q(t.name)} (${cols}) VALUES (${ph}) ON CONFLICT(id) DO NOTHING`;
   }
-  const setCols = t.columns.filter((c) => c !== 'id').map((c) => `${q(c)}=excluded.${q(c)}`).join(', ');
+  const setCols = [...t.columns.filter((c) => c !== 'id'), ...(server ? ['server_seq'] : [])]
+    .map((c) => `${q(c)}=excluded.${q(c)}`).join(', ');
   // A row may only be overwritten by a row of the same store, so a pushed id
   // can never move another store's row into the pusher's store.
   const sameStore = t.scope.kind === 'column' ? ` AND excluded."store_id" = ${q(t.name)}."store_id"` : '';
@@ -123,7 +149,7 @@ export function guardedChildInsertSql(t: SyncTable): string {
   const p = t.scope;
   const cols = t.columns.map(q).join(', ');
   const ph = t.columns.map(() => '?').join(', ');
-  return `INSERT INTO ${q(t.name)} (${cols}) SELECT ${ph} ` +
+  return `INSERT INTO ${q(t.name)} (${cols}, "server_seq") SELECT ${ph}, ${SEQ_NOW} ` +
     `WHERE EXISTS (SELECT 1 FROM ${q(p.table)} WHERE "id" = ? AND "store_id" = ?) ON CONFLICT(id) DO NOTHING`;
 }
 
@@ -132,23 +158,42 @@ export function rowValues(t: SyncTable, row: Record<string, unknown>): unknown[]
   return t.columns.map((c) => (row[c] === undefined ? null : row[c]));
 }
 
-/** Local rows changed since a cursor (app PUSH). Single-store device: no scope. */
-export function changedSinceSql(t: SyncTable): string {
-  return `SELECT * FROM ${q(t.name)} WHERE ${q(t.timeColumn)} > ? ORDER BY ${q(t.timeColumn)} ASC`;
-}
-
-/** Store-scoped rows changed since a cursor (server PULL). Params: [storeId, since]. */
-export function pullSql(t: SyncTable): string {
-  const time = `${q(t.name)}.${q(t.timeColumn)}`;
-  if (t.scope.kind === 'self') {
-    return `SELECT * FROM ${q(t.name)} WHERE ${q(t.name)}."id" = ? AND ${time} > ? ORDER BY ${time} ASC`;
-  }
-  if (t.scope.kind === 'column') {
-    return `SELECT * FROM ${q(t.name)} WHERE ${q(t.name)}."store_id" = ? AND ${time} > ? ORDER BY ${time} ASC`;
-  }
+/** One store's rows matching `where` (which binds the cursor), oldest first by `order`. Params: [storeId, cursor]. */
+function storeRowsSql(t: SyncTable, where: string, order: string): string {
+  const tail = `AND ${where} ORDER BY ${order} ASC`;
+  if (t.scope.kind === 'self') return `SELECT * FROM ${q(t.name)} WHERE ${q(t.name)}."id" = ? ${tail}`;
+  if (t.scope.kind === 'column') return `SELECT * FROM ${q(t.name)} WHERE ${q(t.name)}."store_id" = ? ${tail}`;
   const p = t.scope;
   return `SELECT ${q(t.name)}.* FROM ${q(t.name)} JOIN ${q(p.table)} ON ${q(p.table)}."id" = ${q(t.name)}.${q(p.fk)} ` +
-    `WHERE ${q(p.table)}."store_id" = ? AND ${time} > ? ORDER BY ${time} ASC`;
+    `WHERE ${q(p.table)}."store_id" = ? ${tail}`;
+}
+
+/** App PUSH: one store's local rows changed since a time cursor. Params: [storeId, since]. */
+export function changedSinceSql(t: SyncTable): string {
+  const time = `${q(t.name)}.${q(t.timeColumn)}`;
+  return storeRowsSql(t, `${time} > ?`, time);
+}
+
+/**
+ * Server PULL: one store's rows past a cursor. Params: [storeId, since].
+ * Pages on server_seq. With `legacyTime` (a timestamp cursor from an old app,
+ * or 0 for a first pull) it matches on the device time column instead, plus
+ * every row written since the seq switch; the Worker then hands back a cursor of
+ * at least SEQ_START, so that from then on the device pages on seq.
+ */
+export function pullSql(t: SyncTable, legacyTime = false): string {
+  const seq = `${q(t.name)}."server_seq"`;
+  if (!legacyTime) return storeRowsSql(t, `${seq} > ?`, seq);
+  const time = `${q(t.name)}.${q(t.timeColumn)}`;
+  return storeRowsSql(t, `(${time} > ? OR ${seq} > ${SEQ_START})`, seq);
+}
+
+/** Delete one store's rows from a synced table (app restore). Params: [storeId]. */
+export function deleteStoreRowsSql(t: SyncTable): string {
+  if (t.scope.kind === 'self') return `DELETE FROM ${q(t.name)} WHERE "id" = ?`;
+  if (t.scope.kind === 'column') return `DELETE FROM ${q(t.name)} WHERE "store_id" = ?`;
+  const p = t.scope;
+  return `DELETE FROM ${q(t.name)} WHERE ${q(p.fk)} IN (SELECT "id" FROM ${q(p.table)} WHERE "store_id" = ?)`;
 }
 
 /** The store_id a pushed row belongs to, for server-side ownership checks. */
