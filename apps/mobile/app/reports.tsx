@@ -14,6 +14,7 @@ import { useSession } from '../src/session';
 import { useMoney, PAYMENT_LABEL } from '../src/pos/ui';
 import { useTheme, space, radius, type Theme } from '../src/theme';
 import { gated } from '../src/pos/gated';
+import { AdBanner } from '../src/pos/AdBanner';
 
 type Range = 'today' | 'week' | 'month';
 const RANGES: { key: Range; label: string }[] = [
@@ -154,6 +155,8 @@ function Reports() {
             </View>
           ))}
         </View>
+
+        <AdBanner />
       </ScrollView>
     </Screen>
   );

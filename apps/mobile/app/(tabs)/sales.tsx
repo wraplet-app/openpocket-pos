@@ -9,6 +9,7 @@ import { useMoney, PAYMENT_LABEL } from '../../src/pos/ui';
 import { TabHeader, listProps, useTabListInset } from '../../src/pos/Screen';
 import { SearchField, Chip, ChipRow, ChipDivider, EmptyState } from '../../src/pos/kit';
 import { useTheme, space, radius } from '../../src/theme';
+import { AdBanner } from '../../src/pos/AdBanner';
 
 function when(ts: number): string {
   const d = new Date(ts);
@@ -84,6 +85,7 @@ export default function Sales() {
         keyExtractor={(x) => x.id}
         contentContainerStyle={{ padding: space.lg, paddingBottom: listInset, flexGrow: 1 }}
         ItemSeparatorComponent={Gap}
+        ListFooterComponent={<AdBanner />}
         ListHeaderComponent={
           <View style={[s.summary, { backgroundColor: t.accent }]}>
             <View style={{ flex: 1 }}>

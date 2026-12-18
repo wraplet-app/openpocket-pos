@@ -16,6 +16,7 @@ import { useCloudEntitlement } from '../../src/subscription';
 import { Thumb } from '../../src/pos/Thumb';
 import { TabHeader, IconButton, scrollProps, useTabListInset } from '../../src/pos/Screen';
 import { useTheme, space, radius, type as ty, type Theme } from '../../src/theme';
+import { AdBanner } from '../../src/pos/AdBanner';
 
 export default function Home() {
   const t = useTheme();
@@ -81,7 +82,7 @@ export default function Home() {
             </View>
             <View style={{ flex: 1 }}>
               <Text style={{ color: t.fg, fontWeight: '800', fontSize: 15 }}>Cloud backup · $2/month</Text>
-              <Text style={{ color: t.muted, fontSize: 13, marginTop: 1 }}>Back up & sync your shop across devices</Text>
+              <Text style={{ color: t.muted, fontSize: 13, marginTop: 1 }}>Back up, sync across devices & remove ads</Text>
             </View>
             <View style={[s.upgradeCta, { backgroundColor: t.accent }]}>
               <Text style={{ color: t.accentFg, fontWeight: '800', fontSize: 13 }}>Upgrade</Text>
@@ -145,6 +146,8 @@ export default function Home() {
             })}
           </ScrollView>
         )}
+
+        <AdBanner />
       </ScrollView>
     </View>
   );

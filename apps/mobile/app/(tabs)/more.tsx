@@ -8,6 +8,8 @@ import { can, ROLE_LABEL } from '../../src/roles';
 import { useCloudEntitlement } from '../../src/subscription';
 import { useTheme, initials, space, radius, type Theme } from '../../src/theme';
 import { TabHeader, scrollProps, useTabListInset } from '../../src/pos/Screen';
+import { useAds, showAdPrivacyOptions } from '../../src/ads';
+import { showAlert } from '../../src/pos/alert';
 
 export default function More() {
   const t = useTheme();
@@ -19,6 +21,7 @@ export default function More() {
   const signOut = useSession((s) => s.signOut);
   const role = useRole();
   const cloud = useCloudEntitlement();
+  const adPrivacy = useAds((st) => st.privacyOptionsRequired && st.adFree === false);
   useFocusEffect(useCallback(() => { cloud.refresh(); }, [cloud.refresh]));
 
   // Management links gated by the current role. Selling and sales history are
@@ -105,6 +108,14 @@ export default function More() {
           <Item key={m.route} t={t} icon={m.icon} label={m.label} onPress={() => router.push(m.route as never)} last={i === manage.length - 1} />
         ))}
       </Group>
+
+      {/* Google requires a way for EU/UK users to change their ad consent later. */}
+      {adPrivacy && (
+        <Group t={t}>
+          <Item t={t} icon="shield-checkmark-outline" label="Privacy & ad choices" last
+            onPress={() => showAdPrivacyOptions().catch((e) => showAlert('Could not open', e instanceof Error ? e.message : String(e)))} />
+        </Group>
+      )}
 
       <View style={[s.tip, { backgroundColor: t.accentSoft }]}>
         <Ionicons name="print-outline" size={16} color={t.accent} />

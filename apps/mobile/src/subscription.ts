@@ -153,6 +153,16 @@ export async function restorePurchases(): Promise<boolean> {
   } catch { return false; }
 }
 
+/**
+ * True only when a subscription is confirmed. Unlike hasCloudSync (which opens backup
+ * when the store can't be reached), "unknown" here means not paid: ads stay on.
+ */
+export async function hasConfirmedPlan(): Promise<boolean> {
+  if (devUnlocked) return true;
+  if (!billingAvailable() || !(await connect())) return false;
+  try { return await iap().hasActiveSubscriptions([CLOUD_SYNC_SKU]); } catch { return false; }
+}
+
 /** Dev-only: unlock cloud sync without a real purchase (for testing the flow). */
 export function devUnlock(): void { devUnlocked = true; }
 

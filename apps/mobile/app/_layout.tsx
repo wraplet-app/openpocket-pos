@@ -4,6 +4,7 @@ import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import { initDatabase } from '../src/db';
+import { initAds } from '../src/ads';
 import { useSession, useLocked } from '../src/session';
 import { Onboarding } from '../src/pos/Onboarding';
 import { StaffLock } from '../src/pos/StaffLock';
@@ -21,7 +22,7 @@ export default function RootLayout() {
   useEffect(() => {
     initDatabase()
       .then(() => loadSession())
-      .then(() => setReady(true))
+      .then(() => { setReady(true); initAds(); }) // ads never block startup
       .catch((e) => setError(e instanceof Error ? e.message : String(e)));
   }, []);
 
