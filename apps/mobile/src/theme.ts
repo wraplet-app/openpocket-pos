@@ -8,15 +8,19 @@ const light = {
   line: '#e7ebf0',
   chip: '#f0f3f7',
   fg: '#0b1420',
-  muted: '#707a89',
+  muted: '#636c7b',   // 4.8:1 on bg (was 3.9, below WCAG AA)
   faint: '#9aa4b2',
-  accent: '#0ca678', // emerald
-  accentDark: '#0b8c67',
+  // Emerald, deepened for legibility: white text on it is 5.0:1 and accent text
+  // on the page is 4.5:1 (the old #0ca678 was 3.1 / 2.8, failing WCAG AA).
+  accent: '#087f5b',
+  accentDark: '#066649',
   accentSoft: '#e3f7ef',
   accentFg: '#ffffff',
-  ok: '#12b76a',
-  warn: '#f79009',
-  danger: '#e5484d',
+  ok: '#067647',
+  warn: '#b54708',
+  danger: '#d1242f',
+  dangerSoft: '#fdecec',
+  warnSoft: '#fef4e6',
   shadow: '0 6px 20px rgba(16,32,28,0.08)',
   shadowStrong: '0 10px 28px rgba(0,0,0,0.22)',
 };
@@ -37,6 +41,8 @@ const dark: typeof light = {
   ok: '#26c281',
   warn: '#f7a53b',
   danger: '#f2555a',
+  dangerSoft: '#2c1416',
+  warnSoft: '#2b2011',
   shadow: '0 6px 20px rgba(0,0,0,0.35)',
   shadowStrong: '0 10px 28px rgba(0,0,0,0.5)',
 };

@@ -1,10 +1,18 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
+import { readFileSync } from 'node:fs';
 import {
   MIGRATIONS, runMigrations, type SqlExecutor,
-  SYNC_TABLES, upsertSql, rowValues, pullSql, changedSinceSql,
+  SYNC_TABLES, upsertSql, guardedChildInsertSql, rowValues, pullSql, changedSinceSql, deleteStoreRowsSql,
 } from '../src/index.ts';
+
+/** The Worker's D1 schema (has server_seq), as a fresh in-memory SQLite DB. */
+function serverDb(): DatabaseSync {
+  const db = new DatabaseSync(':memory:');
+  db.exec(readFileSync(new URL('../../../apps/sync-worker/schema.sql', import.meta.url), 'utf8'));
+  return db;
+}
 
 function adapter(db: DatabaseSync): SqlExecutor {
   return { exec: async (sql) => { db.exec(sql); }, select: async <T>(sql: string) => db.prepare(sql).all() as T[] };
@@ -74,7 +82,7 @@ test('append rows are insert-if-absent and replay is a no-op', async () => {
 });
 
 test('pull is scoped to one store, including child tables via parent', async () => {
-  const db = await freshDb();
+  const db = serverDb();
   upsert(db, 'stores', store('s1', 'Shop One', 100));
   upsert(db, 'stores', store('s2', 'Shop Two', 100));
   upsert(db, 'products', product('p1', 's1', 'Own', 100, 100));
@@ -102,6 +110,55 @@ test('changedSince only returns rows past the cursor', async () => {
   upsert(db, 'stores', store('s1', 'Shop', 100));
   upsert(db, 'products', product('old', 's1', 'Old', 100, 100));
   upsert(db, 'products', product('new', 's1', 'New', 100, 300));
-  const changed = db.prepare(changedSinceSql(tableOf('products'))).all(200) as any[];
+  const changed = db.prepare(changedSinceSql(tableOf('products'))).all('s1', 200) as any[];
   assert.deepEqual(changed.map((r) => r.id), ['new']);
+});
+
+// A device can hold several shops; push and restore must touch only the synced one.
+test('push gather and restore wipe are scoped to one store, children included', async () => {
+  const db = await freshDb();
+  for (const s of ['s1', 's2']) {
+    upsert(db, 'stores', store(s, s, 100));
+    upsert(db, 'products', product(`p-${s}`, s, 'P', 100, 100));
+    upsert(db, 'sales', { id: `sale-${s}`, store_id: s, invoice_no: 'INV-1', customer_id: null, cashier_id: null, staff_id: null, status: 'completed', subtotal: 100, discount_total: 0, tax_total: 0, grand_total: 100, note: null, sold_at: 50, created_at: 50, updated_at: 50, device_id: 'd1', version: 1 });
+    upsert(db, 'payments', { id: `pay-${s}`, sale_id: `sale-${s}`, type: 'cash', display_name: null, amount: 100, created_at: 50, device_id: 'd1' });
+  }
+  const gathered = SYNC_TABLES.flatMap((t) => db.prepare(changedSinceSql(t)).all('s1', 0) as any[]);
+  assert.deepEqual(gathered.map((r) => r.id).sort(), ['p-s1', 'pay-s1', 's1', 'sale-s1']);
+
+  for (let i = SYNC_TABLES.length - 1; i >= 0; i--) db.prepare(deleteStoreRowsSql(SYNC_TABLES[i]!)).run('s1');
+  const left = (sql: string) => (db.prepare(sql).all() as any[]).map((r) => r.id);
+  assert.deepEqual(left('SELECT id FROM stores'), ['s2']);
+  assert.deepEqual(left('SELECT id FROM products'), ['p-s2']);
+  assert.deepEqual(left('SELECT id FROM sales'), ['sale-s2']);
+  assert.deepEqual(left('SELECT id FROM payments'), ['pay-s2']);
+});
+
+test('an upsert can never move a row into another store', async () => {
+  const db = await freshDb();
+  upsert(db, 'stores', store('s1', 'Victim', 100));
+  upsert(db, 'stores', store('s2', 'Attacker', 100));
+  upsert(db, 'products', product('p1', 's1', 'Cola', 5000, 100));
+  // same id, other store, far-future timestamp: must be ignored
+  upsert(db, 'products', product('p1', 's2', 'HIJACKED', 1, 9e15));
+  const row = db.prepare(`SELECT store_id, name FROM products WHERE id='p1'`).get() as any;
+  assert.equal(row.store_id, 's1');
+  assert.equal(row.name, 'Cola');
+});
+
+test('guarded child insert only writes when the parent belongs to the store', async () => {
+  const db = serverDb();
+  upsert(db, 'stores', store('s1', 'Victim', 100));
+  upsert(db, 'stores', store('s2', 'Attacker', 100));
+  db.exec(`INSERT INTO sales (id,store_id,invoice_no,status,subtotal,discount_total,tax_total,grand_total,sold_at,created_at,updated_at,device_id,version)
+           VALUES ('sale1','s1','INV-0001','completed',100,0,0,100,1,1,1,'d1',1)`);
+  const t = tableOf('payments');
+  const pay = (id: string) => ({ id, sale_id: 'sale1', type: 'cash', display_name: null, amount: 100, created_at: 5, device_id: 'd1' });
+  const ins = (row: Record<string, unknown>, storeId: string) =>
+    db.prepare(guardedChildInsertSql(t)).run(...(rowValues(t, row) as (string | number | null)[]), 'sale1', storeId);
+  ins(pay('pay-evil'), 's2'); // attacker store: rejected
+  ins(pay('pay-ok'), 's1');   // owner store: written
+  ins(pay('pay-ok'), 's1');   // replay: no-op
+  const ids = (db.prepare(`SELECT id FROM payments ORDER BY id`).all() as any[]).map((r) => r.id);
+  assert.deepEqual(ids, ['pay-ok']);
 });

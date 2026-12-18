@@ -9,6 +9,7 @@ import { ShopDetailsFields } from '../src/pos/StoreProfileForm';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { PrimaryButton } from '../src/pos/kit';
+import { gated } from '../src/pos/gated';
 
 const EMPTY_PROFILE: StoreProfile = {
   name: '', address: '', phone: '', email: '', website: '', taxId: '', tagline: '', logoUri: null,
@@ -16,7 +17,9 @@ const EMPTY_PROFILE: StoreProfile = {
   showLogo: true, showContact: true, showStaff: true,
 };
 
-export default function NewShop() {
+export default gated('shop', 'New shop', NewShop);
+
+function NewShop() {
   const t = useTheme();
   const router = useRouter();
   const reload = useSession((s) => s.load);

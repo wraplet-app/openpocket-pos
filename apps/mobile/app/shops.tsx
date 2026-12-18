@@ -2,7 +2,8 @@ import { View, Text, Pressable, Image, StyleSheet } from 'react-native';
 import { showAlert } from '../src/pos/alert';
 import { useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { useSession } from '../src/session';
+import { useSession, useRole } from '../src/session';
+import { can } from '../src/roles';
 import { useTheme, initials, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 
@@ -10,6 +11,7 @@ export default function Shops() {
   const t = useTheme();
   const router = useRouter();
   const stores = useSession((s) => s.stores);
+  const canAddShop = can(useRole(), 'shop');
   const current = useSession((s) => s.store);
   const me = useSession((s) => s.staff);
   const switchStore = useSession((s) => s.switchStore);
@@ -50,10 +52,12 @@ export default function Shops() {
         );
       })}
 
-      <Pressable onPress={() => router.push('/new-shop')} style={[s.add, { borderColor: t.accent }]}>
-        <Ionicons name="add-circle-outline" size={20} color={t.accent} />
-        <Text style={{ color: t.accent, fontWeight: '800', marginLeft: 8 }}>Add a shop</Text>
-      </Pressable>
+      {canAddShop && (
+        <Pressable onPress={() => router.push('/new-shop')} style={[s.add, { borderColor: t.accent }]}>
+          <Ionicons name="add-circle-outline" size={20} color={t.accent} />
+          <Text style={{ color: t.accent, fontWeight: '800', marginLeft: 8 }}>Add a shop</Text>
+        </Pressable>
+      )}
 
       {me && (
         <Pressable onPress={logout} style={[s.logout, { borderColor: t.line }]}>

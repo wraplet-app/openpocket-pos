@@ -5,8 +5,11 @@ import { getStore, createSupplier, type Store } from '../src/repos';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { PrimaryButton } from '../src/pos/kit';
+import { gated } from '../src/pos/gated';
 
-export default function AddSupplier() {
+export default gated('suppliers', 'Supplier', AddSupplier);
+
+function AddSupplier() {
   const t = useTheme();
   const router = useRouter();
   const [store, setStore] = useState<Store | null>(null);

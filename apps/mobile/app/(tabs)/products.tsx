@@ -3,8 +3,8 @@ import { View, Text, FlatList, Pressable, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter, useLocalSearchParams } from 'expo-router';
 import { listProducts, isLowStock, type Product } from '../../src/repos';
-import { useSession } from '../../src/session';
-import { useRole } from '../../src/session';
+import { useSession, useRole } from '../../src/session';
+import { useCheckoutUI } from '../../src/checkoutUI';
 import { can } from '../../src/roles';
 import { ProductCard } from '../../src/pos/ProductCard';
 import { ScanModal } from '../../src/pos/ScanModal';
@@ -27,7 +27,10 @@ export default function Products() {
   const [scanning, setScanning] = useState(false);
   const params = useLocalSearchParams<{ filter?: string }>();
 
-  useFocusEffect(useCallback(() => { listProducts(store.id).then(setProducts); }, [store.id]));
+  // salesVersion: checkout is a modal over this tab, so the tab never refocuses —
+  // reload after each sale or the cards keep showing pre-sale stock.
+  const salesVersion = useCheckoutUI((s) => s.salesVersion);
+  useFocusEffect(useCallback(() => { listProducts(store.id).then(setProducts); }, [store.id, salesVersion]));
 
   // Open straight into a stock filter when arriving from the Home "Needs
   // attention" card, then consume the param so a later tab tap doesn't re-apply it.

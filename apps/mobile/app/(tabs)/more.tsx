@@ -2,6 +2,7 @@ import { View, Text, Pressable, ScrollView, Image, StyleSheet } from 'react-nati
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback } from 'react';
 import { Ionicons } from '@expo/vector-icons';
+import Constants from 'expo-constants';
 import { useSession, useRole } from '../../src/session';
 import { can, ROLE_LABEL } from '../../src/roles';
 import { useCloudEntitlement } from '../../src/subscription';
@@ -39,7 +40,8 @@ export default function More() {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
     <TabHeader title="More" />
     <ScrollView {...scrollProps} style={{ flex: 1 }} contentContainerStyle={{ padding: space.lg, paddingBottom: listInset }}>
-      <Pressable onPress={() => router.push('/shops')} style={[s.storeCard, { backgroundColor: t.panel, borderColor: t.line }]}>
+      <Pressable onPress={() => router.push('/shops')} accessibilityRole="button" accessibilityLabel={`${store.name}, switch shop`}
+        style={({ pressed }) => [s.storeCard, { backgroundColor: t.panel, borderColor: t.line, opacity: pressed ? 0.8 : 1 }]}>
         {store.logo_uri ? (
           <Image source={{ uri: store.logo_uri }} style={[s.avatar, { backgroundColor: '#fff', borderWidth: 1, borderColor: t.line }]} resizeMode="contain" />
         ) : (
@@ -49,8 +51,8 @@ export default function More() {
           <Text style={{ color: t.fg, fontWeight: '800', fontSize: 17 }} numberOfLines={1}>{store.name}</Text>
           {store.tagline ? <Text style={{ color: t.muted, fontSize: 12, marginTop: 1 }} numberOfLines={1}>{store.tagline}</Text> : null}
           <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 3 }}>
-            <Ionicons name="cloud-offline-outline" size={13} color={t.muted} />
-            <Text style={{ color: t.muted, fontSize: 13 }}>{store.currency_code} · {stores.length > 1 ? `${stores.length} shops` : 'works offline'}</Text>
+            <Ionicons name={cloud.active ? 'cloud-done-outline' : 'cloud-offline-outline'} size={13} color={t.muted} />
+            <Text style={{ color: t.muted, fontSize: 13 }}>{store.currency_code} · {stores.length > 1 ? `${stores.length} shops` : cloud.active ? 'backed up' : 'works offline'}</Text>
           </View>
         </View>
         <Ionicons name="swap-horizontal-outline" size={20} color={t.muted} />
@@ -65,7 +67,7 @@ export default function More() {
             <Text style={{ color: t.fg, fontWeight: '700' }}>{me.name}</Text>
             <Text style={{ color: t.muted, fontSize: 12 }}>Signed in · {ROLE_LABEL[me.role]}</Text>
           </View>
-          <Pressable onPress={signOut} hitSlop={8} style={[s.lockBtn, { borderColor: t.line }]}>
+          <Pressable onPress={signOut} hitSlop={8} accessibilityRole="button" accessibilityLabel="Lock the app" style={({ pressed }) => [s.lockBtn, { borderColor: t.line, opacity: pressed ? 0.7 : 1 }]}>
             <Ionicons name="lock-closed-outline" size={15} color={t.fg} />
             <Text style={{ color: t.fg, fontWeight: '700', fontSize: 13, marginLeft: 5 }}>Lock</Text>
           </Pressable>
@@ -111,7 +113,7 @@ export default function More() {
         </Text>
       </View>
 
-      <Text style={{ color: t.faint, textAlign: 'center', marginTop: 20, fontSize: 12 }}>OpenPocket POS · v1.0 · offline-first</Text>
+      <Text style={{ color: t.muted, textAlign: 'center', marginTop: 20, fontSize: 12 }}>OpenPocket POS · v{Constants.expoConfig?.version ?? '—'} · offline-first</Text>
     </ScrollView>
     </View>
   );
@@ -123,7 +125,8 @@ function Group({ children, t }: { children: React.ReactNode; t: Theme }) {
 
 function Item({ t, icon, label, onPress, muted, last }: { t: Theme; icon: keyof typeof Ionicons.glyphMap; label: string; onPress?: () => void; muted?: boolean; last?: boolean }) {
   return (
-    <Pressable onPress={onPress} disabled={!onPress} style={[s.item, !last && { borderBottomWidth: 1, borderColor: t.line }]}>
+    <Pressable onPress={onPress} disabled={!onPress} accessibilityRole="button"
+      style={({ pressed }) => [s.item, !last && { borderBottomWidth: 1, borderColor: t.line }, pressed && { backgroundColor: t.surfaceAlt }]}>
       <View style={[s.itemIcon, { backgroundColor: muted ? t.surfaceAlt : t.accentSoft }]}>
         <Ionicons name={icon} size={18} color={muted ? t.muted : t.accent} />
       </View>

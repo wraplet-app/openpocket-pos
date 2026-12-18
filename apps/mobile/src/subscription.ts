@@ -45,13 +45,10 @@ export function billingAvailable(): boolean {
 async function connect(): Promise<boolean> {
   if (connected) return true;
   if (!billingAvailable()) return false;
-  if (!connecting) {
-    connecting = iap()
-      .initConnection()
-      .then((ok: boolean) => { connected = ok !== false; return connected; })
-      .catch(() => false);
-  }
-  const ok = await connecting;
+  const ok = await (connecting ??= iap()
+    .initConnection()
+    .then((ok: boolean) => { connected = ok !== false; return connected; })
+    .catch(() => false));
   if (!ok) connecting = null; // let a later call retry
   return ok;
 }

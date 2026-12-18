@@ -10,6 +10,7 @@ import { useMoney } from '../../src/pos/ui';
 import { useTheme, initials, space, radius, type as ty, type Theme } from '../../src/theme';
 import { Screen, listProps } from '../../src/pos/Screen';
 import { PrimaryButton } from '../../src/pos/kit';
+import { gated } from '../../src/pos/gated';
 
 const LEDGER_META: Record<LedgerEntry['type'], { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
   sale: { label: 'Credit sale', icon: 'cart-outline' },
@@ -18,7 +19,9 @@ const LEDGER_META: Record<LedgerEntry['type'], { label: string; icon: keyof type
   adjustment: { label: 'Adjustment', icon: 'create-outline' },
 };
 
-export default function CustomerDetail() {
+export default gated('customers', 'Customer', CustomerDetail);
+
+function CustomerDetail() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const { id } = useLocalSearchParams<{ id: string }>();

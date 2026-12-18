@@ -12,6 +12,8 @@
 import type { Bps, Minor } from '@openpocket/types';
 import {
   add,
+  asMinor,
+  roundHalfAwayFromZero,
   applyRate,
   min,
   multiplyByQuantity,
@@ -176,4 +178,22 @@ export function cashSuggestionSteps(grandTotal: Minor, decimals: number): readon
   const steps = [1, 5, 10, 20, 50, 100];
   for (const big of [500, 1000, 5000, 10000, 50000]) if (major > big / 5) steps.push(big);
   return steps.map((n) => (n * unit) as Minor);
+}
+
+/**
+ * Refund for returning `qty` units of one sold line.
+ * - A bill-level discount is shared across lines in proportion (paid / linesTotal),
+ *   so a returned item refunds what the customer actually paid for it.
+ * - Returning the last remaining units refunds exactly what is left of the line,
+ *   so returns made one unit at a time never add up to more than was paid.
+ * Use it for the line amount and again for its tax (pass the tax figures).
+ */
+export function lineRefund(o: {
+  lineTotal: number; lineQty: number; qty: number; remainingQty: number;
+  alreadyRefunded: number; paid: number; linesTotal: number;
+}): Minor {
+  const net = o.linesTotal > 0 ? roundHalfAwayFromZero((o.lineTotal * o.paid) / o.linesTotal) : o.lineTotal;
+  const left = Math.max(0, net - o.alreadyRefunded);
+  if (o.qty >= o.remainingQty) return asMinor(left);
+  return asMinor(Math.min(left, roundHalfAwayFromZero((net * o.qty) / o.lineQty)));
 }

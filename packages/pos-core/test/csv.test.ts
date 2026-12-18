@@ -32,3 +32,13 @@ test('parseCsv handles CRLF and trailing newline', () => {
 test('parseCsv keeps empty cells', () => {
   assert.deepEqual(parseCsv('a,,c'), [['a', '', 'c']]);
 });
+
+test('toCsv neutralises spreadsheet formulas but keeps negative numbers', () => {
+  const csv = toCsv(['name', 'stock'], [['=HYPERLINK("http://x")', '-3'], ['@SUM(A1)', '-1.50'], ['+cmd', '7']]);
+  assert.equal(csv, 'name,stock\n"\'=HYPERLINK(""http://x"")",-3\n\'@SUM(A1),-1.50\n\'+cmd,7');
+});
+
+test('parseCsv strips the formula guard so exports re-import unchanged', () => {
+  const rows = [['=1+1', '@x', '-2', 'plain']];
+  assert.deepEqual(parseCsv(toCsv(['a', 'b', 'c', 'd'], rows)).slice(1), rows);
+});

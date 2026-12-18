@@ -7,6 +7,7 @@ import { billingAvailable, getMonthlyPlan, purchaseMonthly, restorePurchases, de
 import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { PrimaryButton } from '../src/pos/kit';
+import { gated } from '../src/pos/gated';
 
 const BENEFITS = [
   { icon: 'cloud-done-outline', title: 'Automatic cloud backup', sub: 'Your shop is safe if the phone is lost or broken.' },
@@ -14,7 +15,9 @@ const BENEFITS = [
   { icon: 'phone-portrait-outline', title: 'Restore on a new phone', sub: 'Sign in and pull everything down in seconds.' },
 ] as const;
 
-export default function Paywall() {
+export default gated('sync', 'Cloud backup', Paywall);
+
+function Paywall() {
   const t = useTheme();
   const router = useRouter();
   const [plan, setPlan] = useState<Plan | null>(null);

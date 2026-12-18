@@ -17,11 +17,20 @@ export function StaffLock() {
   const [picked, setPicked] = useState<Staff | null>(null);
   const [pin, setPin] = useState('');
   const [error, setError] = useState(false);
+  // Slow down PIN guessing: after every 5 wrong tries, wait 30s, 60s, 120s… (max 10 min).
+  const fails = useRef(0);
+  const [lockedUntil, setLockedUntil] = useState(0);
   const shake = useRef(new Animated.Value(0)).current;
 
   useEffect(() => { listStaff(store.id).then(setStaff); }, [store.id]);
 
   const fail = () => {
+    fails.current += 1;
+    if (fails.current % 5 === 0) {
+      const wait = Math.min(30_000 * 2 ** (fails.current / 5 - 1), 600_000);
+      setLockedUntil(Date.now() + wait);
+      setTimeout(() => setLockedUntil(0), wait);
+    }
     setError(true);
     Animated.sequence([
       Animated.timing(shake, { toValue: 10, duration: 50, useNativeDriver: true }),
@@ -33,12 +42,12 @@ export function StaffLock() {
   };
 
   const press = async (d: string) => {
-    if (!picked || pin.length >= 4 || error) return;
+    if (!picked || pin.length >= 4 || error || Date.now() < lockedUntil) return;
     const next = pin + d;
     setPin(next);
     if (next.length === 4) {
       const ok = await authenticateStaff(picked.id, next);
-      if (ok) signIn(ok);
+      if (ok) { fails.current = 0; signIn(ok); }
       else fail();
     }
   };
@@ -81,7 +90,9 @@ export function StaffLock() {
         <Text style={{ color: '#fff', fontWeight: '800', fontSize: 26 }}>{initials(picked.name)}</Text>
       </View>
       <Text style={[st.title, { color: t.fg, marginTop: 16 }]}>{picked.name}</Text>
-      <Text style={[st.sub, { color: t.muted }]}>Enter your 4-digit PIN</Text>
+      <Text style={[st.sub, { color: lockedUntil ? t.danger : t.muted }]}>
+        {lockedUntil ? 'Too many wrong PINs. Wait a moment, then try again.' : 'Enter your 4-digit PIN'}
+      </Text>
 
       <Animated.View style={[st.dots, { transform: [{ translateX: shake }] }]}>
         {[0, 1, 2, 3].map((i) => (

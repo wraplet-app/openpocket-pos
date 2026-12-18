@@ -49,7 +49,7 @@ export default function Home() {
     <View style={[s.root, { backgroundColor: t.bg }]}>
       <TabHeader
         title={store.name}
-        subtitle="Welcome back"
+        subtitle={greeting()}
         right={
           <>
             <IconButton icon="search-outline" label="Search products" onPress={() => router.push('/products')} />
@@ -68,8 +68,8 @@ export default function Home() {
             {money(asMinor(stats.totalSales))}
           </Text>
           <View style={s.todayStats}>
-            <View style={s.todayStat}><Ionicons name="receipt-outline" size={16} color={t.accentFg} /><Text style={s.todayStatTxt}>{stats.orders} {stats.orders === 1 ? 'order' : 'orders'}</Text></View>
-            <View style={s.todayStat}><Ionicons name="cube-outline" size={16} color={t.accentFg} /><Text style={s.todayStatTxt}>{stats.itemsSold} items sold</Text></View>
+            <View style={s.todayStat}><Ionicons name="receipt-outline" size={16} color={t.accentFg} /><Text style={[s.todayStatTxt, { color: t.accentFg }]}>{stats.orders} {stats.orders === 1 ? 'order' : 'orders'}</Text></View>
+            <View style={s.todayStat}><Ionicons name="cube-outline" size={16} color={t.accentFg} /><Text style={[s.todayStatTxt, { color: t.accentFg }]}>{stats.itemsSold} {stats.itemsSold === 1 ? 'item' : 'items'} sold</Text></View>
           </View>
         </Pressable>
 
@@ -92,7 +92,7 @@ export default function Home() {
         {/* Stock alerts */}
         {alerts.length > 0 && canProducts && (
           <Pressable onPress={() => router.push(outCount > 0 ? '/products?filter=out' : '/products?filter=low')} style={[s.alert, { backgroundColor: t.panel, borderColor: t.line }]}>
-            <View style={[s.alertIcon, { backgroundColor: outCount ? '#fdecec' : '#fff3e0' }]}>
+            <View style={[s.alertIcon, { backgroundColor: outCount ? t.dangerSoft : t.warnSoft }]}>
               <Ionicons name="alert-circle-outline" size={20} color={outCount ? t.danger : t.warn} />
             </View>
             <View style={{ flex: 1 }}>
@@ -120,9 +120,9 @@ export default function Home() {
           <Pressable onPress={() => router.push('/products')} hitSlop={8}><Text style={{ color: t.accent, fontWeight: '700' }}>View all</Text></Pressable>
         </View>
         {strip.length === 0 ? (
-          <Pressable onPress={() => router.push('/add-product')} style={[s.empty, { borderColor: t.line }]}>
-            <Ionicons name="add-circle-outline" size={22} color={t.muted} />
-            <Text style={{ color: t.muted, marginTop: 6 }}>Add your first product</Text>
+          <Pressable onPress={() => router.push(canProducts ? '/add-product' : '/scan')} style={({ pressed }) => [s.empty, { borderColor: t.line, opacity: pressed ? 0.7 : 1 }]}>
+            <Ionicons name={canProducts ? 'add-circle-outline' : 'barcode-outline'} size={22} color={t.muted} />
+            <Text style={{ color: t.muted, marginTop: 6 }}>{canProducts ? 'Add your first product' : 'Scan a product to sell'}</Text>
           </Pressable>
         ) : (
           <ScrollView horizontal showsHorizontalScrollIndicator={false} style={s.stripScroll} contentContainerStyle={s.strip}>
@@ -150,6 +150,13 @@ export default function Home() {
   );
 }
 
+/** "Good morning · Thu 17 Dec" — a glanceable time-of-day greeting and today's date. */
+function greeting(now = new Date()): string {
+  const h = now.getHours();
+  const part = h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
+  return `${part} · ${now.toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short' })}`;
+}
+
 function Action({ icon, label, hint, onPress, t }: { icon: keyof typeof Ionicons.glyphMap; label: string; hint: string; onPress: () => void; t: Theme }) {
   return (
     <Pressable onPress={onPress} style={({ pressed }) => [s.action, { backgroundColor: t.panel, borderColor: t.line, opacity: pressed ? 0.8 : 1 }]}>
@@ -167,7 +174,7 @@ const s = StyleSheet.create({
   todayHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
   todayStats: { flexDirection: 'row', gap: space.xl, marginTop: space.md },
   todayStat: { flexDirection: 'row', alignItems: 'center', gap: 6 },
-  todayStatTxt: { color: '#ffffff', fontWeight: '600', opacity: 0.95 },
+  todayStatTxt: { fontWeight: '600', opacity: 0.95 },
   alert: { flexDirection: 'row', alignItems: 'center', gap: space.md, borderWidth: 1, borderRadius: radius.lg, padding: space.md, marginTop: space.md },
   alertIcon: { width: 40, height: 40, borderRadius: radius.md - 2, alignItems: 'center', justifyContent: 'center' },
   upgrade: { flexDirection: 'row', alignItems: 'center', gap: space.md, borderWidth: 1, borderRadius: radius.lg, padding: space.md, marginTop: space.md },

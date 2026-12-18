@@ -10,6 +10,7 @@ import { useMoney } from '../src/pos/ui';
 import { Screen, IconButton, listProps } from '../src/pos/Screen';
 import { EmptyState } from '../src/pos/kit';
 import { useTheme, space, radius } from '../src/theme';
+import { gated } from '../src/pos/gated';
 
 function when(ts: number): string {
   const d = new Date(ts); const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -17,7 +18,9 @@ function when(ts: number): string {
   return d.getTime() >= today.getTime() ? `Today ${time}` : `${d.toLocaleDateString()} ${time}`;
 }
 
-export default function Purchases() {
+export default gated('purchases', 'Purchases', Purchases);
+
+function Purchases() {
   const t = useTheme();
   const insets = useSafeAreaInsets();
   const router = useRouter();

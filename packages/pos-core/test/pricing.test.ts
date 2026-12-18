@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { asBps, asMinor } from '@openpocket/types';
 import {
   computeCart,
+  lineRefund,
   computeLine,
   settlePayments,
   suggestCashAmounts,
@@ -153,4 +154,15 @@ test('cashSuggestionSteps scales up for large totals and respects zero-decimal c
   assert.ok(steps.includes(500) && steps.includes(1000));
   const yen = cashSuggestionSteps(asMinor(1280), 0); // 1,280 in a 0-decimal currency
   assert.deepEqual(yen.slice(0, 3), [1, 5, 10]);
+});
+
+test('lineRefund shares the bill discount and never over-refunds piecemeal returns', () => {
+  // 10.00 item, 10% bill discount: customer paid 9.00, so the refund is 9.00
+  assert.equal(lineRefund({ lineTotal: 1000, lineQty: 1, qty: 1, remainingQty: 1, alreadyRefunded: 0, paid: 900, linesTotal: 1000 }), 900);
+  // 3 units for 2.00, returned one at a time: 0.67 + 0.67 + remainder 0.66 = 2.00
+  const base = { lineTotal: 200, lineQty: 3, paid: 200, linesTotal: 200 };
+  const a = lineRefund({ ...base, qty: 1, remainingQty: 3, alreadyRefunded: 0 });
+  const b = lineRefund({ ...base, qty: 1, remainingQty: 2, alreadyRefunded: a });
+  const c = lineRefund({ ...base, qty: 1, remainingQty: 1, alreadyRefunded: a + b });
+  assert.deepEqual([a, b, c], [67, 67, 66]);
 });
