@@ -34,9 +34,9 @@
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
     "react-native": "0.86.3",
-    "react-native-google-mobile-ads": "^17.6.1",
     "react-native-safe-area-context": "~5.7.0",
     "react-native-screens": "~4.26.2",
+    "unity-levelplay-mediation": "^9.5.0",
     "zustand": "^5.0.2"
   },
   "devDependencies": {
