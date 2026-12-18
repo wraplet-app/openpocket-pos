@@ -1,7 +1,7 @@
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 import * as DocumentPicker from 'expo-document-picker';
-import { toCsv, parseCsv, fromMajorString, asMinor } from '@openpocket/pos-core';
+import { toCsv, parseCsv, parseAmount, asMinor } from '@openpocket/pos-core';
 import {
   listProducts, salesExportRows, findProductByBarcode, createProduct, updateProductFields,
 } from './repos';
@@ -161,13 +161,13 @@ export async function importProducts(store: Store): Promise<ImportResult | null>
     const barcode = iBarcode >= 0 ? (row[iBarcode] ?? '').trim() : '';
     try {
       if (!name) { skipped++; continue; }
-      const sellingPrice = fromMajorString(row[iSell]?.trim() || '0', dec);
+      const sellingPrice = parseAmount(row[iSell]?.trim() || '0', dec);
       if (sellingPrice <= 0) { skipped++; continue; }
       // A blank cost/tax cell means "not given": keep what an existing product has.
       const costCell = iCost >= 0 ? (row[iCost] ?? '').trim() : '';
       const taxCell = iTax >= 0 ? (row[iTax] ?? '').trim() : '';
-      const costPrice = costCell ? fromMajorString(costCell, dec) : asMinor(0);
-      const taxBps = taxCell ? Math.max(0, Math.round((parseFloat(taxCell) || 0) * 100)) : 0;
+      const costPrice = costCell ? parseAmount(costCell, dec) : asMinor(0);
+      const taxBps = taxCell ? Math.min(10000, Math.max(0, Math.round((parseFloat(taxCell) || 0) * 100))) : 0;
       const openingStock = iStock >= 0 ? Math.max(0, Math.floor(parseFloat(row[iStock]?.trim() || '0') || 0)) : 0;
 
       const existing = barcode ? await findProductByBarcode(store.id, barcode) : null;

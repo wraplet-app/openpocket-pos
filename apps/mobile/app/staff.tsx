@@ -33,7 +33,11 @@ function StaffScreen() {
     showAlert('Remove staff', `Remove ${m.name}? Their past sales stay on record.`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: async () => {
-        try { await deleteStaff(store.id, m.id); reload(); }
+        try {
+          await deleteStaff(store.id, m.id);
+          if (m.id === me?.id) { useSession.getState().signOut(); return; } // removed yourself: lock the app
+          reload();
+        }
         catch (e) { showAlert('Cannot remove', e instanceof Error ? e.message : String(e)); }
       } },
     ]);
@@ -62,7 +66,7 @@ function StaffScreen() {
               </Text>
               <Text style={{ color: t.muted, fontSize: 12, marginTop: 2 }}>{ROLE_LABEL[item.role]}</Text>
             </View>
-            <Pressable onPress={() => confirmDelete(item)} hitSlop={10} style={{ padding: 6 }}>
+            <Pressable onPress={() => confirmDelete(item)} hitSlop={10} style={{ padding: 6 }} accessibilityRole="button" accessibilityLabel={`Remove ${item.name}`}>
               <Ionicons name="trash-outline" size={20} color={t.danger} />
             </Pressable>
           </Pressable>

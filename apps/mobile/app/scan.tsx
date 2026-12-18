@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, TextInput, Pressable, Modal, FlatList, StyleSheet, Vibration } from 'react-native';
+import { View, Text, TextInput, Pressable, Modal, FlatList, StyleSheet, Vibration, Linking } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
-import { useLocalSearchParams, useRouter } from 'expo-router';
-import { computeCart, asMinor, asBps } from '@openpocket/pos-core';
+import { useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router';
+import { computeCart, asMinor, asBps, parseAmount } from '@openpocket/pos-core';
 import { getStore, findProductByBarcode, type Store, type Product } from '../src/repos';
 import { useCart } from '../src/cart';
 import { useRole } from '../src/session';
@@ -37,6 +37,9 @@ export default function Scan() {
   const [seen, setSeen] = useState<Record<string, Product>>({});
   const lastScan = useRef<{ code: string; at: number }>({ code: '', at: 0 });
   const bannerTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // Stop reading barcodes while another screen (e.g. add-product) is on top.
+  const [focused, setFocused] = useState(true);
+  useFocusEffect(useCallback(() => { setFocused(true); return () => setFocused(false); }, []));
 
   useEffect(() => { getStore().then(setStore); }, []);
   useEffect(() => { if (permission && !permission.granted) requestPermission(); }, [permission]);
@@ -54,7 +57,12 @@ export default function Scan() {
     return Object.values(cart.items).map((it) => ({ product: it.product, quantity: it.quantity }));
   }, [isStock, cart.items, draft.qty, seen]);
 
-  const totals = computeCart(rows.map((r) => ({ unitPrice: asMinor(r.product.selling_price), quantity: r.quantity, taxBps: asBps(r.product.tax_bps) })));
+  // Restock shows what you pay (draft cost, no tax); selling shows the sale price with tax.
+  const unitOf = (p: Product): number => {
+    if (!isStock) return p.selling_price;
+    try { return parseAmount(draft.cost[p.id] ?? '', store?.currency_decimals ?? 2); } catch { return p.cost_price; }
+  };
+  const totals = computeCart(rows.map((r) => ({ unitPrice: asMinor(unitOf(r.product)), quantity: r.quantity, taxBps: asBps(isStock ? 0 : r.product.tax_bps) })));
   const count = rows.reduce((n, r) => n + r.quantity, 0);
 
   const handleCode = useCallback(async (raw: string) => {
@@ -119,8 +127,9 @@ export default function Scan() {
           <View style={[st.permIcon, { backgroundColor: t.accentSoft }]}><Ionicons name="camera-outline" size={30} color={t.accent} /></View>
           <Text style={[ty.h2, { color: t.fg, marginTop: space.lg }]}>Camera access needed</Text>
           <Text style={[ty.body, { color: t.muted, textAlign: 'center', marginTop: space.sm, marginBottom: space.xl }]}>Allow the camera to scan product barcodes.</Text>
-          <Pressable onPress={requestPermission} style={[st.grant, { backgroundColor: t.accent }]}>
-            <Text style={{ color: t.accentFg, fontWeight: '800' }}>Grant camera access</Text>
+          {/* Once denied for good, the system prompt won't show again: send them to Settings. */}
+          <Pressable onPress={permission.canAskAgain ? requestPermission : () => Linking.openSettings()} style={[st.grant, { backgroundColor: t.accent }]}>
+            <Text style={{ color: t.accentFg, fontWeight: '800' }}>{permission.canAskAgain ? 'Grant camera access' : 'Open settings'}</Text>
           </Pressable>
           <Pressable onPress={() => router.back()} style={{ marginTop: space.lg }}><Text style={{ color: t.muted }}>Cancel</Text></Pressable>
         </View>
@@ -133,7 +142,7 @@ export default function Scan() {
       style={[st.checkout, { backgroundColor: t.accent, opacity: !isStock && count === 0 ? 0.5 : 1 }]}>
       <View style={[st.cartBadge, { backgroundColor: 'rgba(255,255,255,0.25)' }]}><Ionicons name={isStock ? 'cube' : 'cart'} size={18} color={t.accentFg} /></View>
       <View style={{ flex: 1, marginLeft: space.md }}>
-        <Text style={{ color: t.accentFg, opacity: 0.9, fontSize: 12 }}>{count} item{count === 1 ? '' : 's'}</Text>
+        <Text style={{ color: t.accentFg, opacity: 0.9, fontSize: 12 }}>{count} item{count === 1 ? '' : 's'}{isStock ? ' · cost' : ''}</Text>
         <Text style={{ color: t.accentFg, fontWeight: '800', fontSize: 18 }}>{money(totals.grandTotal)}</Text>
       </View>
       <View style={{ flexDirection: 'row', alignItems: 'center' }}>
@@ -156,7 +165,7 @@ export default function Scan() {
           style={StyleSheet.absoluteFill}
           facing="back"
           enableTorch={torch}
-          onBarcodeScanned={onScan}
+          onBarcodeScanned={focused ? onScan : undefined}
           barcodeScannerSettings={{ barcodeTypes: ['ean13', 'ean8', 'upc_a', 'upc_e', 'code128', 'code39', 'code93', 'itf14', 'qr'] }}
         />
         <View style={st.camScrim} pointerEvents="none" />
@@ -197,20 +206,20 @@ export default function Scan() {
         ItemSeparatorComponent={() => <View style={{ height: space.sm }} />}
         ListEmptyComponent={<Text style={[ty.body, { color: t.muted, textAlign: 'center', marginTop: space.xxl }]}>Scan an item to get started.</Text>}
         renderItem={({ item }) => {
-          const line = (item.product.selling_price * item.quantity) as number;
+          const line = unitOf(item.product) * item.quantity;
           return (
             <View style={[st.row, { backgroundColor: t.panel, borderColor: t.line }]}>
               <Thumb uri={item.product.image_uri} name={item.product.name} style={st.thumb} textSize={15} />
               <View style={{ flex: 1, marginLeft: space.md }}>
                 <Text style={[ty.body, { color: t.fg, fontWeight: '700' }]} numberOfLines={1}>{item.product.name}</Text>
-                <Text style={[ty.small, { color: t.muted, marginTop: 2 }]}>{money(asMinor(item.product.selling_price))} each</Text>
+                <Text style={[ty.small, { color: t.muted, marginTop: 2 }]}>{money(asMinor(unitOf(item.product)))} {isStock ? 'cost' : 'each'}</Text>
               </View>
               <View style={{ alignItems: 'flex-end' }}>
                 <Text style={{ color: t.fg, fontWeight: '800', marginBottom: 6 }}>{money(asMinor(line))}</Text>
                 <View style={[st.stepper, { borderColor: t.line, backgroundColor: t.surfaceAlt }]}>
-                  <Pressable onPress={() => setQty(item.product.id, item.quantity - 1)} style={st.stepBtn} hitSlop={6}><Ionicons name="remove" size={16} color={t.fg} /></Pressable>
+                  <Pressable onPress={() => setQty(item.product.id, item.quantity - 1)} style={st.stepBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Remove one ${item.product.name}`}><Ionicons name="remove" size={16} color={t.fg} /></Pressable>
                   <Text style={{ color: t.fg, fontWeight: '800', minWidth: 18, textAlign: 'center' }}>{item.quantity}</Text>
-                  <Pressable onPress={() => setQty(item.product.id, item.quantity + 1)} style={st.stepBtn} hitSlop={6}><Ionicons name="add" size={16} color={t.fg} /></Pressable>
+                  <Pressable onPress={() => setQty(item.product.id, item.quantity + 1)} style={st.stepBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Add one ${item.product.name}`}><Ionicons name="add" size={16} color={t.fg} /></Pressable>
                 </View>
               </View>
             </View>

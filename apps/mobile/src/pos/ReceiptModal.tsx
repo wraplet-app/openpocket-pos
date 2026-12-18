@@ -1,4 +1,4 @@
-import { View, Text, Pressable, Modal, StyleSheet, Image } from 'react-native';
+import { View, Text, Pressable, Modal, StyleSheet, Image, ScrollView } from 'react-native';
 import { showAlert } from './alert';
 import { Ionicons } from '@expo/vector-icons';
 import { useSession } from '../session';
@@ -22,7 +22,7 @@ export function ReceiptModal() {
     subtotal: receipt.subtotal, discountTotal: receipt.discountTotal, taxTotal: receipt.taxTotal,
     grandTotal: receipt.grandTotal, paymentLabel: PAYMENT_LABEL[receipt.paymentMethod] ?? receipt.paymentMethod,
     received: isCredit ? undefined : receipt.received, change: isCredit ? undefined : receipt.change,
-    staffName: staff?.name,
+    staffName: staff?.name, customerName: receipt.customerName,
   });
   const share = () => shareInvoicePdf(store, printable()).catch((e) => showAlert('Share failed', e instanceof Error ? e.message : String(e)));
   const print = () => printInvoice(store, printable()).catch((e) => showAlert('Print failed', e instanceof Error ? e.message : String(e)));
@@ -42,9 +42,12 @@ export function ReceiptModal() {
           <Text style={{ color: t.fg, fontSize: 19, fontWeight: '800', textAlign: 'center' }}>Sale complete</Text>
           <Text style={{ color: t.muted, fontSize: 12, marginBottom: 16, textAlign: 'center' }}>{store.name} · {receipt.invoiceNo}</Text>
 
-          {receipt.lines.map((l, i) => (
-            <Row key={i} label={`${l.name} ×${l.quantity}`} value={money(l.lineTotal)} />
-          ))}
+          {/* Many lines scroll here so the totals and "New sale" stay on screen. */}
+          <ScrollView style={{ maxHeight: 220 }} showsVerticalScrollIndicator={receipt.lines.length > 8}>
+            {receipt.lines.map((l, i) => (
+              <Row key={i} label={`${l.name} ×${l.quantity}`} value={money(l.lineTotal)} />
+            ))}
+          </ScrollView>
           <View style={[s.dashed, { borderColor: t.line }]} />
           <Row label="Subtotal" value={money(receipt.subtotal)} />
           {receipt.discountTotal > 0 && <Row label="Discount" value={`− ${money(receipt.discountTotal)}`} />}
@@ -59,7 +62,7 @@ export function ReceiptModal() {
           ) : (
             <>
               <Row label={`Paid · ${PAYMENT_LABEL[receipt.paymentMethod]}`} value={money(receipt.received)} />
-              <Row label="Change" value={money(receipt.change)} />
+              {receipt.change != null && <Row label="Change" value={money(receipt.change)} />}
             </>
           )}
 

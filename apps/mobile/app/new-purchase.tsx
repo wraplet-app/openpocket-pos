@@ -3,14 +3,14 @@ import { View, Text, TextInput, Pressable, FlatList, StyleSheet } from 'react-na
 import { showAlert } from '../src/pos/alert';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { fromMajorString, asMinor } from '@openpocket/pos-core';
+import { parseAmount, asMinor } from '@openpocket/pos-core';
 import { listProducts, listSuppliers, createPurchase, type Product, type Supplier, type PurchaseLine } from '../src/repos';
 import { useSession } from '../src/session';
 import { usePurchaseDraft } from '../src/purchaseDraft';
 import { useMoney } from '../src/pos/ui';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen, listProps } from '../src/pos/Screen';
-import { Chip, ChipRow, PrimaryButton } from '../src/pos/kit';
+import { Chip, ChipRow, PrimaryButton, SearchField } from '../src/pos/kit';
 import { gated } from '../src/pos/gated';
 
 export default gated('purchases', 'New purchase', NewPurchase);
@@ -36,7 +36,7 @@ function NewPurchase() {
   }, [store.id, dec]));
 
   const parseCost = (id: string): number => {
-    try { return fromMajorString(draft.cost[id] || '0', dec); } catch { return 0; }
+    try { return parseAmount(draft.cost[id] || '0', dec); } catch { return 0; }
   };
   const total = useMemo(
     () => products.reduce((n, p) => n + (draft.qty[p.id] ?? 0) * parseCost(p.id), 0),
@@ -44,11 +44,21 @@ function NewPurchase() {
   );
   const lineCount = products.filter((p) => (draft.qty[p.id] ?? 0) > 0).length;
 
-  // show scanned/added items first
-  const ordered = useMemo(
-    () => [...products].sort((a, b) => ((draft.qty[b.id] ?? 0) > 0 ? 1 : 0) - ((draft.qty[a.id] ?? 0) > 0 ? 1 : 0)),
-    [products, draft.qty],
-  );
+  const [query, setQuery] = useState('');
+  // show scanned/added items first; search narrows a long catalog by name or barcode
+  const ordered = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const list = needle ? products.filter((p) => p.name.toLowerCase().includes(needle) || (p.barcode ?? '').includes(needle)) : products;
+    return [...list].sort((a, b) => ((draft.qty[b.id] ?? 0) > 0 ? 1 : 0) - ((draft.qty[a.id] ?? 0) > 0 ? 1 : 0));
+  }, [products, draft.qty, query]);
+
+  const confirmClear = () => {
+    if (lineCount === 0) { draft.reset(); return; }
+    showAlert('Clear this purchase?', `Removes all ${lineCount} item${lineCount === 1 ? '' : 's'} you added.`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Clear', style: 'destructive', onPress: () => draft.reset() },
+    ]);
+  };
 
   const save = async () => {
     if (lineCount === 0 || busy) return;
@@ -56,8 +66,9 @@ function NewPurchase() {
     try {
       const picked = products.filter((p) => (draft.qty[p.id] ?? 0) > 0);
       // A cost we can't read must not silently become 0 (it would wreck profit on every later sale).
-      const bad = picked.find((p) => { try { fromMajorString(draft.cost[p.id] || '0', dec); return false; } catch { return true; } });
-      if (bad) throw new Error(`Check the cost for ${bad.name} — use digits and one decimal point, like 12.50.`);
+      // An empty cost would also overwrite the product's real cost with 0.
+      const bad = picked.find((p) => { try { parseAmount(draft.cost[p.id] ?? '', dec); return false; } catch { return true; } });
+      if (bad) throw new Error(`Enter the cost for ${bad.name}: digits and one decimal point, like 12.50.`);
       const lines: PurchaseLine[] = picked
         .map((p) => ({ productId: p.id, name: p.name, quantity: draft.qty[p.id]!, unitCost: asMinor(parseCost(p.id)) }));
       const r = await createPurchase(store.id, draft.supplierId, lines);
@@ -76,7 +87,7 @@ function NewPurchase() {
     <Screen
       title="New purchase"
       scroll={false}
-      right={<Pressable onPress={() => { draft.reset(); }} hitSlop={8}><Text style={{ color: t.muted, fontWeight: '600' }}>Clear</Text></Pressable>}
+      right={<Pressable onPress={confirmClear} hitSlop={8} style={{ padding: space.sm }} accessibilityRole="button"><Text style={{ color: t.muted, fontWeight: '600' }}>Clear</Text></Pressable>}
       footer={<PrimaryButton icon="cube-outline" label={footerLabel} onPress={save} busy={busy} disabled={lineCount === 0} />}
     >
       <View style={s.pinned}>
@@ -102,6 +113,7 @@ function NewPurchase() {
         </ChipRow>
 
         <Text style={[s.label, { color: t.muted, marginTop: space.lg }]}>Items · set quantity & cost</Text>
+        {products.length > 8 && <SearchField value={query} onChangeText={setQuery} placeholder="Search products" />}
       </View>
 
       {products.length === 0 ? (
@@ -128,12 +140,13 @@ function NewPurchase() {
                     <Text style={{ color: t.muted, fontSize: 12 }}>{store.currency_code} </Text>
                     <TextInput value={draft.cost[item.id] ?? ''} onChangeText={(v) => draft.setCost(item.id, v)}
                       keyboardType="decimal-pad" placeholder="cost" placeholderTextColor={t.muted}
-                      style={{ color: t.fg, fontWeight: '700', minWidth: 56, padding: 0, textAlign: 'right' }} />
+                      accessibilityLabel={`Cost of ${item.name}`}
+                      style={{ color: t.fg, fontWeight: '700', minWidth: 64, minHeight: 36, paddingVertical: 4, textAlign: 'right' }} />
                   </View>
                   <View style={[s.stepper, { borderColor: t.line, backgroundColor: t.surfaceAlt, marginTop: space.sm }]}>
-                    <Pressable onPress={() => draft.setQty(item.id, q - 1)} style={s.stepBtn} hitSlop={6}><Ionicons name="remove" size={18} color={t.fg} /></Pressable>
+                    <Pressable onPress={() => draft.setQty(item.id, q - 1)} style={s.stepBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel={`One fewer ${item.name}`}><Ionicons name="remove" size={18} color={t.fg} /></Pressable>
                     <Text style={{ color: t.fg, fontWeight: '800', minWidth: 22, textAlign: 'center' }}>{q}</Text>
-                    <Pressable onPress={() => draft.setQty(item.id, q + 1)} style={s.stepBtn} hitSlop={6}><Ionicons name="add" size={18} color={t.fg} /></Pressable>
+                    <Pressable onPress={() => draft.setQty(item.id, q + 1)} style={s.stepBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel={`One more ${item.name}`}><Ionicons name="add" size={18} color={t.fg} /></Pressable>
                   </View>
                 </View>
               </View>
@@ -151,7 +164,7 @@ const s = StyleSheet.create({
   label: { fontSize: 13, fontWeight: '600', marginTop: space.sm, marginBottom: space.sm },
   newChip: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderStyle: 'dashed', borderRadius: radius.pill, paddingHorizontal: 14, height: 36, justifyContent: 'center' },
   row: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.lg, padding: space.md },
-  costWrap: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: space.sm },
+  costWrap: { flexDirection: 'row', alignItems: 'center', borderWidth: 1, borderRadius: radius.sm, paddingHorizontal: 10, paddingVertical: 2 },
   stepper: { borderWidth: 1, borderRadius: radius.sm, flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.xs, paddingVertical: 3, gap: 2 },
   stepBtn: { width: 34, height: 30, alignItems: 'center', justifyContent: 'center' },
 });

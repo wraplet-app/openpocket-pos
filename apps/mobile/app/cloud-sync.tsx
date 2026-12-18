@@ -71,7 +71,7 @@ function CloudSync() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Replace & link', style: 'destructive', onPress: () => run('link', async () => {
         const n = await linkDeviceByCode(linkCode);
-        await reload(); router.replace('/');
+        await reload(); useSession.getState().signOut(); router.replace('/');
         showAlert('Device linked', `Pulled ${n} records for this shop.`);
       }) },
     ]);
@@ -90,7 +90,7 @@ function CloudSync() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Replace & pull', style: 'destructive', onPress: () => run('restore', async () => {
         const n = await restoreFromCloud(url, token);
-        await reload(); router.replace('/');
+        await reload(); useSession.getState().signOut(); router.replace('/');
         showAlert('Device linked', `Pulled ${n} records from the cloud.`);
       }) },
     ]);

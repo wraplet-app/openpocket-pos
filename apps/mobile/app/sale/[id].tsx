@@ -1,5 +1,5 @@
 import { useCallback, useMemo, useRef, useState } from 'react';
-import { View, Text, Pressable, StyleSheet } from 'react-native';
+import { View, Text, Pressable, StyleSheet, ActivityIndicator } from 'react-native';
 import { showAlert } from '../../src/pos/alert';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
@@ -11,6 +11,7 @@ import { useMoney, PAYMENT_LABEL } from '../../src/pos/ui';
 import { printInvoice, shareInvoicePdf, type PrintableReceipt } from '../../src/print';
 import { useTheme, space, radius, type as ty } from '../../src/theme';
 import { Screen, IconButton } from '../../src/pos/Screen';
+import { EmptyState } from '../../src/pos/kit';
 
 const METHODS: { key: RefundMethod; label: string; icon: keyof typeof Ionicons.glyphMap }[] = [
   { key: 'cash', label: 'Cash', icon: 'cash-outline' },
@@ -26,6 +27,7 @@ export default function SaleDetailScreen() {
   const canReturn = can(useRole(), 'returns');
   const money = useMoney();
   const [detail, setDetail] = useState<SaleDetail | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [picks, setPicks] = useState<Record<string, number>>({});
   const [method, setMethod] = useState<RefundMethod>('cash');
   const [busy, setBusy] = useState(false);
@@ -34,7 +36,7 @@ export default function SaleDetailScreen() {
   const refresh = useCallback(() => {
     if (!id) return;
     getSale(id).then((d) => {
-      setDetail(d); setPicks({});
+      setDetail(d); setPicks({}); setLoaded(true);
       // A credit sale was never paid in cash: refund it against the customer's account.
       if (d?.header.payment_method === 'credit' && d.header.customer_id) setMethod('account');
     });
@@ -54,7 +56,9 @@ export default function SaleDetailScreen() {
   }, [detail, picks]);
 
   const anySelected = refundPreview > 0;
-  const methods = detail?.header.customer_id ? METHODS : METHODS.filter((m) => m.key !== 'account');
+  const methods = detail?.header.payment_method === 'credit'
+    ? METHODS.filter((m) => m.key === 'account') // never paid, so only the customer's balance can be refunded
+    : detail?.header.customer_id ? METHODS : METHODS.filter((m) => m.key !== 'account');
 
   const submit = async () => {
     if (!detail || !anySelected || busyRef.current) return;
@@ -80,8 +84,9 @@ export default function SaleDetailScreen() {
       subtotal: header.subtotal as Minor, discountTotal: header.discount_total as Minor,
       taxTotal: header.tax_total as Minor, grandTotal: header.grand_total as Minor,
       paymentLabel: PAYMENT_LABEL[header.payment_method] ?? header.payment_method,
-      received: isCredit ? undefined : (header.grand_total as Minor), change: isCredit ? undefined : asMinor(0),
-      staffName: header.staff_name ?? undefined,
+      // Cash tendered isn't stored, so a reprint shows the amount paid without a change line.
+      received: isCredit ? undefined : (header.grand_total as Minor), change: undefined,
+      staffName: header.staff_name ?? undefined, customerName: header.customer_name ?? undefined,
     };
   };
   const reprint = () => {
@@ -93,7 +98,15 @@ export default function SaleDetailScreen() {
     shareInvoicePdf(store, p).catch((e) => showAlert('Share failed', e instanceof Error ? e.message : String(e)));
   };
 
-  if (!detail) return <Screen title="Sale"><View /></Screen>;
+  if (!detail) {
+    return (
+      <Screen title="Sale">
+        {loaded
+          ? <EmptyState icon="receipt-outline" title="Sale not found" hint="It may have been removed on another device." />
+          : <ActivityIndicator style={{ marginTop: space.xxl }} color={t.accent} />}
+      </Screen>
+    );
+  }
   const { header, items, refundedTotal } = detail;
   const fullyReturned = items.every((i) => i.quantity - i.returned <= 0);
   const showReturns = canReturn && !fullyReturned;
@@ -154,9 +167,9 @@ export default function SaleDetailScreen() {
                 </View>
                 {showReturns && remaining > 0 ? (
                   <View style={[s.stepper, { borderColor: q > 0 ? t.accent : t.line, backgroundColor: t.surfaceAlt }]}>
-                    <Pressable onPress={() => setQty(it.id, q - 1, remaining)} style={s.stepBtn} hitSlop={6}><Ionicons name="remove" size={18} color={t.fg} /></Pressable>
+                    <Pressable onPress={() => setQty(it.id, q - 1, remaining)} style={s.stepBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Return one fewer ${it.name}`}><Ionicons name="remove" size={18} color={t.fg} /></Pressable>
                     <Text style={{ color: t.fg, fontWeight: '800', minWidth: 18, textAlign: 'center' }}>{q}</Text>
-                    <Pressable onPress={() => setQty(it.id, q + 1, remaining)} style={s.stepBtn} hitSlop={6}><Ionicons name="add" size={18} color={t.fg} /></Pressable>
+                    <Pressable onPress={() => setQty(it.id, q + 1, remaining)} style={s.stepBtn} hitSlop={6} accessibilityRole="button" accessibilityLabel={`Return one more ${it.name}`}><Ionicons name="add" size={18} color={t.fg} /></Pressable>
                   </View>
                 ) : remaining <= 0 ? (
                   <Text style={{ color: t.muted, fontSize: 12 }}>Returned</Text>

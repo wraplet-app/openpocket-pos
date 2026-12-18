@@ -25,6 +25,7 @@ function DataScreen() {
         const r = await restoreFullBackup();
         if (!r) return;
         await reload();
+        useSession.getState().signOut(); // restored staff/PINs may differ; re-lock and drop the old cart
         router.replace('/');
         showAlert('Restore complete', `Restored ${r.rows} records across ${r.tables} tables.`);
       }) },

@@ -195,6 +195,38 @@ export async function listProducts(storeId: string): Promise<Product[]> {
   );
 }
 
+export type StockReason = 'recount' | 'damaged' | 'lost' | 'other';
+export const STOCK_REASON_LABEL: Record<StockReason, string> = {
+  recount: 'Stock count', damaged: 'Damaged', lost: 'Lost / stolen', other: 'Other',
+};
+
+/**
+ * Set a product's stock to what was actually counted. The difference is recorded as one
+ * movement (never edited in place), so history and other synced devices stay correct.
+ * Returns the change applied (0 when the count already matched).
+ */
+export async function adjustStock(
+  storeId: string, productId: string, counted: number, reason: StockReason, note?: string,
+): Promise<number> {
+  if (!Number.isInteger(counted) || counted < 0) throw new Error('Stock count must be a whole number, 0 or more');
+  const db = getDb();
+  let delta = 0;
+  await db.withTransactionAsync(async () => {
+    const row = await db.getFirstAsync<{ stock: number }>(
+      'SELECT COALESCE(SUM(quantity_delta),0) AS stock FROM stock_movements WHERE product_id = ?', [productId],
+    );
+    delta = counted - (row?.stock ?? 0);
+    if (delta === 0) return;
+    const text = note?.trim() ? `${STOCK_REASON_LABEL[reason]}: ${note.trim()}` : STOCK_REASON_LABEL[reason];
+    await db.runAsync(
+      `INSERT INTO stock_movements (id,store_id,product_id,type,quantity_delta,reference_type,note,created_at,device_id)
+       VALUES (?,?,?,?,?, 'adjustment', ?, ?, ?)`,
+      [newId(), storeId, productId, reason === 'damaged' ? 'damaged' : 'adjustment', delta, text, Date.now(), DEVICE_ID],
+    );
+  });
+  return delta;
+}
+
 /** Look up a product by scanned barcode. Null if no active product matches. */
 export async function findProductByBarcode(storeId: string, barcode: string): Promise<Product | null> {
   return (
@@ -257,6 +289,7 @@ export interface Receipt {
   received: Minor;
   change: Minor;
   soldAt: number;
+  customerName?: string; // printed on the invoice for named / credit sales
 }
 
 export interface CheckoutOptions {
@@ -352,6 +385,9 @@ export async function checkoutSale(
     received: opts.received,
     change: settlement.change,
     soldAt: now,
+    customerName: opts.customerId
+      ? (await db.getFirstAsync<{ name: string }>('SELECT name FROM customers WHERE id = ?', [opts.customerId]))?.name
+      : undefined,
   };
 }
 
@@ -540,8 +576,8 @@ export async function reportSummary(storeId: string, since: number): Promise<Rep
     `SELECT COALESCE(SUM(grand_total),0) AS total, COUNT(*) AS txns, COALESCE(SUM(discount_total),0) AS disc
      FROM sales WHERE store_id=? AND status='completed' AND sold_at>=?`, [storeId, since],
   );
-  const it = await db.getFirstAsync<{ items: number; profit: number }>(
-    `SELECT COALESCE(SUM(si.quantity),0) AS items,
+  const it = await db.getFirstAsync<{ items: number; profit: number; lines: number }>(
+    `SELECT COALESCE(SUM(si.quantity),0) AS items, COALESCE(SUM(si.line_total),0) AS lines,
             COALESCE(SUM((si.line_total - si.tax) - si.unit_cost * si.quantity),0) AS profit
      FROM sale_items si JOIN sales s ON s.id = si.sale_id
      WHERE s.store_id=? AND s.status='completed' AND s.sold_at>=?`, [storeId, since],
@@ -560,7 +596,8 @@ export async function reportSummary(storeId: string, since: number): Promise<Rep
     discountTotal: s?.disc ?? 0,
     refundTotal: ret?.refund ?? 0,
     itemsSold: (it?.items ?? 0) - (ret?.items ?? 0),
-    grossProfit: (it?.profit ?? 0) - (ret?.profit ?? 0),
+    // Bill-level discounts live only on the sale header: line totals minus what was charged.
+    grossProfit: (it?.profit ?? 0) - ((it?.lines ?? 0) - (s?.total ?? 0)) - (ret?.profit ?? 0),
   };
 }
 
@@ -619,6 +656,7 @@ export interface SaleHeader {
   subtotal: number; discount_total: number; tax_total: number; grand_total: number;
   sold_at: number; status: string; payment_method: string;
   staff_name: string | null; // who rang up the sale, null on legacy/unlocked sales
+  customer_name: string | null;
 }
 export interface SaleItemRow {
   id: string; product_id: string | null; name: string;
@@ -646,7 +684,8 @@ export async function getSale(saleId: string): Promise<SaleDetail | null> {
   const header = await db.getFirstAsync<SaleHeader>(
     `SELECT sales.id, invoice_no, customer_id, subtotal, discount_total, tax_total, grand_total, sold_at, status,
             COALESCE((SELECT type FROM payments WHERE sale_id = sales.id LIMIT 1), 'credit') AS payment_method,
-            (SELECT name FROM staff WHERE staff.id = sales.staff_id) AS staff_name
+            (SELECT name FROM staff WHERE staff.id = sales.staff_id) AS staff_name,
+            (SELECT name FROM customers WHERE customers.id = sales.customer_id) AS customer_name
      FROM sales WHERE sales.id = ?`, [saleId],
   );
   if (!header) return null;
@@ -686,6 +725,10 @@ export async function processReturn(
   if (!detail) throw new Error('Sale not found');
   if (refundMethod === 'account' && !detail.header.customer_id) {
     throw new Error('This sale has no customer to refund to their account');
+  }
+  // A credit sale was never paid: paying cash back would hand out money for goods still owed.
+  if (detail.header.payment_method === 'credit' && refundMethod !== 'account') {
+    throw new Error("A credit sale can only be refunded to the customer's account");
   }
 
   const now = Date.now();

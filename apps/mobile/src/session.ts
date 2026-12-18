@@ -29,8 +29,11 @@ export const useSession = create<SessionState>((set, get) => ({
   staffCount: 0,
   staff: null,
   load: async () => {
+    const prev = get().store?.id;
     const store = await getStore();
     const stores = await listStores();
+    // Any path that changes the active shop (new shop, restore, demo) drops the old shop's work and sign-in.
+    if (prev && prev !== store?.id) { clearWork(); set({ staff: null }); }
     set({ store, stores, staffCount: store ? await staffCount(store.id) : 0 });
   },
   refreshStaffCount: async () => {
@@ -40,9 +43,7 @@ export const useSession = create<SessionState>((set, get) => ({
   switchStore: async (id) => {
     if (id === get().store?.id) return;
     await setCurrentStore(id);
-    clearWork(); // a cart holds this shop's products and prices
-    set({ staff: null }); // each shop has its own staff/PINs — re-lock
-    await get().load();
+    await get().load(); // clears the cart, draft and sign-in when the shop changes
   },
   signIn: (staff) => set({ staff }),
   signOut: () => { clearWork(); set({ staff: null }); },
