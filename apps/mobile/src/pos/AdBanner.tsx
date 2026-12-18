@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { View, Text } from 'react-native';
-import { useAds, bannerUnitId, bannerParts } from '../ads';
+import { useAds, bannerUnitId, bannerParts, showAdPrivacyOptions } from '../ads';
 import { useTheme, space } from '../theme';
 
 /**
@@ -12,16 +12,34 @@ export function AdBanner() {
   const t = useTheme();
   const adFree = useAds((s) => s.adFree);
   const canRequestAds = useAds((s) => s.canRequestAds);
+  const needsConsent = useAds((s) => s.needsConsent);
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const ref = useRef<any>(null);
+  const requested = useRef(false);
   const unitId = bannerUnitId();
   const parts = bannerParts();
+
+  // Europe: the first screen that would show an ad asks first.
+  useEffect(() => {
+    if (adFree === false && needsConsent) showAdPrivacyOptions();
+  }, [adFree, needsConsent]);
+  useEffect(() => () => ref.current?.destroy?.(), []);
+
   if (adFree !== false || !canRequestAds || !unitId || !parts || failed) return null;
-  const { BannerAd, size } = parts;
+  const { BannerView, size } = parts;
   return (
     <View style={{ alignItems: 'center', marginTop: space.lg }}>
       {loaded && <Text style={{ color: t.faint, fontSize: 10, alignSelf: 'flex-start', marginBottom: 4 }}>Ad · remove with Cloud backup</Text>}
-      <BannerAd unitId={unitId} size={size} onAdLoaded={() => setLoaded(true)} onAdFailedToLoad={() => setFailed(true)} />
+      <BannerView
+        ref={ref}
+        adUnitId={unitId}
+        adSize={size}
+        placementName={null}
+        listener={{ onAdLoaded: () => setLoaded(true), onAdLoadFailed: () => setFailed(true) }}
+        style={{ width: size.width, height: size.height }}
+        onLayout={() => { if (!requested.current) { requested.current = true; ref.current?.loadAd(); } }}
+      />
     </View>
   );
 }
