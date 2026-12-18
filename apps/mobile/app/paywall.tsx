@@ -8,11 +8,13 @@ import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { PrimaryButton } from '../src/pos/kit';
 import { gated } from '../src/pos/gated';
+import { useAds } from '../src/ads';
 
 const BENEFITS = [
   { icon: 'cloud-done-outline', title: 'Automatic cloud backup', sub: 'Your shop is safe if the phone is lost or broken.' },
   { icon: 'sync-outline', title: 'Sync across devices', sub: 'Sell from two phones or a counter and back office at once.' },
   { icon: 'phone-portrait-outline', title: 'Restore on a new phone', sub: 'Sign in and pull everything down in seconds.' },
+  { icon: 'eye-off-outline', title: 'No ads', sub: 'A clean screen with nothing between you and your customers.' },
 ] as const;
 
 export default gated('sync', 'Cloud backup', Paywall);
@@ -33,7 +35,7 @@ function Paywall() {
     setBusy(true);
     try {
       const ok = await purchaseMonthly(plan);
-      if (ok) router.replace('/cloud-sync');
+      if (ok) { await useAds.getState().refreshPlan(); router.replace('/cloud-sync'); } // ads go away at once
       else showAlert('Not completed', 'The purchase did not finish. You have not been charged.');
     } catch (e: any) {
       if (!e?.userCancelled) showAlert('Purchase failed', e?.message ?? 'Please try again.');
@@ -44,7 +46,7 @@ function Paywall() {
     setBusy(true);
     try {
       const ok = await restorePurchases();
-      if (ok) router.replace('/cloud-sync');
+      if (ok) { await useAds.getState().refreshPlan(); router.replace('/cloud-sync'); }
       else showAlert('Nothing to restore', 'No active cloud-sync subscription was found on this account.');
     } finally { setBusy(false); }
   };
@@ -88,7 +90,7 @@ function Paywall() {
       )}
 
       {__DEV__ && (
-        <Pressable onPress={() => { devUnlock(); router.replace('/cloud-sync'); }} style={{ alignSelf: 'center', marginTop: space.xl }} hitSlop={10}>
+        <Pressable onPress={() => { devUnlock(); useAds.getState().refreshPlan(); router.replace('/cloud-sync'); }} style={{ alignSelf: 'center', marginTop: space.xl }} hitSlop={10}>
           <Text style={{ color: t.muted, fontWeight: '600' }}>Unlock for testing (dev)</Text>
         </Pressable>
       )}
