@@ -59,6 +59,9 @@ function AddStaff() {
       if (editing) {
         await updateStaff({ id: params.id!, name, role, pin: pin || undefined });
         await refreshStaffCount();
+        // Editing yourself: the signed-in session must match (a demoted owner loses owner powers now).
+        const me = useSession.getState().staff;
+        if (me && me.id === params.id) signIn({ ...me, name: name.trim(), role });
       } else {
         const id = await createStaff({ storeId: store.id, name, role, pin });
         await refreshStaffCount();

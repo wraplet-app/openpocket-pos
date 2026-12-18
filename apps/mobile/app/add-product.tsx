@@ -3,7 +3,7 @@ import { View, Text, TextInput, Pressable, Image, ActivityIndicator, Modal, Keyb
 import { showAlert } from '../src/pos/alert';
 import { Ionicons } from '@expo/vector-icons';
 import { useRouter, useLocalSearchParams } from 'expo-router';
-import { fromMajorString, toMajorNumber, asMinor } from '@openpocket/pos-core';
+import { parseAmount, toMajorNumber, asMinor } from '@openpocket/pos-core';
 import {
   getStore, createProduct, getProduct, updateProductFields, deleteProduct, listCategories, ensureCategory,
   findProductByBarcode, DEFAULT_LOW_STOCK, type Store, type Category,
@@ -11,6 +11,7 @@ import {
 import { pickFromGallery, takePhoto } from '../src/pos/images';
 import { lookupBarcode, downloadProductImage } from '../src/pos/lookup';
 import { ScanModal } from '../src/pos/ScanModal';
+import { StockAdjustModal } from '../src/pos/StockAdjustModal';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { Chip, PrimaryButton } from '../src/pos/kit';
@@ -18,7 +19,7 @@ import { gated } from '../src/pos/gated';
 
 const UNITS = ['unit', 'pcs', 'pack', 'box', 'dozen', 'kg', 'g', 'L', 'ml'];
 
-/** Add a product, or edit one when opened with ?id=… (stock is adjusted via Purchases, not here). */
+/** Add a product, or edit one when opened with ?id=… (stock is corrected via Adjust stock, restocked via Purchases). */
 export default gated('products', 'Product', AddProduct);
 
 function AddProduct() {
@@ -41,6 +42,7 @@ function AddProduct() {
   const [newCategory, setNewCategory] = useState('');
   const [addingCategory, setAddingCategory] = useState(false);
   const [currentStock, setCurrentStock] = useState<number | null>(null);
+  const [adjusting, setAdjusting] = useState(false);
   const [imageUri, setImageUri] = useState<string | null>(null);
   const [viewing, setViewing] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -144,13 +146,24 @@ function AddProduct() {
     const decimals = store.currency_decimals;
     try {
       if (!name.trim()) throw new Error('Name is required');
-      const sellingPrice = fromMajorString(price || '0', decimals);
+      const sellingPrice = parseAmount(price || '0', decimals);
       if (sellingPrice <= 0) throw new Error('Selling price must be greater than 0');
-      const costPrice = cost ? fromMajorString(cost, decimals) : asMinor(0);
-      const taxBps = Math.round(parseFloat(taxPct || '0') * 100);
-      if (!(taxBps >= 0)) throw new Error('Tax % must be 0 or more');
-      const openingStock = Math.max(0, Math.floor(parseFloat(stock || '0')));
-      const lowStockThreshold = lowStock.trim() === '' ? null : Math.max(0, Math.floor(parseFloat(lowStock)));
+      const costPrice = cost ? parseAmount(cost, decimals) : asMinor(0);
+      const taxBps = Math.round(Number(taxPct || '0') * 100);
+      if (!Number.isFinite(taxBps) || taxBps < 0 || taxBps > 10000) throw new Error('Tax % must be between 0 and 100');
+      const wholeCount = (v: string, what: string) => {
+        const n = Number(v);
+        if (!Number.isInteger(n) || n < 0) throw new Error(`${what} must be a whole number, 0 or more`);
+        return n;
+      };
+      const openingStock = wholeCount(stock.trim() || '0', 'Opening stock');
+      const lowStockThreshold = lowStock.trim() === '' ? null : wholeCount(lowStock.trim(), 'Low-stock alert');
+      const bc = barcode.trim();
+      if (bc) {
+        // Two products on one barcode make scanning pick one at random.
+        const clash = await findProductByBarcode(store.id, bc);
+        if (clash && clash.id !== editId) throw new Error(`Barcode ${bc} is already used by "${clash.name}"`);
+      }
       setBusy(true);
       let catId = categoryId;
       if (addingCategory && newCategory.trim()) catId = await ensureCategory(store.id, newCategory);
@@ -204,7 +217,7 @@ function AddProduct() {
           )}
         </Pressable>
         {imageUri && (
-          <Pressable onPress={() => setImageUri(null)} hitSlop={10} style={[st.remove, { backgroundColor: t.danger }]}>
+          <Pressable onPress={() => setImageUri(null)} hitSlop={10} style={[st.remove, { backgroundColor: t.danger }]} accessibilityRole="button" accessibilityLabel="Remove photo">
             <Text style={{ color: '#fff', fontWeight: '800' }}>✕</Text>
           </Pressable>
         )}
@@ -255,10 +268,17 @@ function AddProduct() {
       {editId ? (
         <>
           <Text style={[st.label, { color: t.muted }]}>Stock on hand</Text>
-          <View style={[st.input, { borderColor: t.line, backgroundColor: t.surfaceAlt }]}>
-            <Text style={{ color: t.fg, fontSize: 16 }}>{currentStock ?? '…'} {unit}</Text>
+          <View style={{ flexDirection: 'row', gap: space.sm }}>
+            <View style={[st.input, { flex: 1, borderColor: t.line, backgroundColor: t.surfaceAlt }]}>
+              <Text style={{ color: t.fg, fontSize: 16 }}>{currentStock ?? '…'} {unit}</Text>
+            </View>
+            <Pressable onPress={() => setAdjusting(true)} disabled={currentStock == null} accessibilityRole="button"
+              style={[st.input, { borderColor: t.accent, backgroundColor: t.accentSoft, flexDirection: 'row', alignItems: 'center' }]}>
+              <Ionicons name="create-outline" size={18} color={t.accent} />
+              <Text style={{ color: t.accent, fontWeight: '700', marginLeft: 6 }}>Adjust</Text>
+            </Pressable>
           </View>
-          <Text style={{ color: t.faint, fontSize: 11, marginTop: 6 }}>Change stock from More → Purchases / restock so every movement is recorded.</Text>
+          <Text style={{ color: t.faint, fontSize: 11, marginTop: 6 }}>Adjust to fix a count or remove damaged or lost items. Add new stock from Purchases.</Text>
         </>
       ) : (
         field('Opening stock', stock, setStock, { kb: 'number-pad', ph: '0' })
@@ -274,6 +294,11 @@ function AddProduct() {
         <Pressable onPress={remove} disabled={busy} hitSlop={8} style={{ alignSelf: 'center', paddingVertical: 14, marginTop: 4 }}>
           <Text style={{ color: t.danger, fontWeight: '700', fontSize: 15 }}>Delete product</Text>
         </Pressable>
+      ) : null}
+
+      {editId && store && currentStock != null ? (
+        <StockAdjustModal visible={adjusting} onClose={() => setAdjusting(false)} onDone={setCurrentStock}
+          storeId={store.id} productId={editId} productName={name || 'Product'} current={currentStock} unit={unit} />
       ) : null}
 
       {/* Full-screen photo viewer */}

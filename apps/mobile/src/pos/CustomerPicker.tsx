@@ -37,7 +37,7 @@ export function CustomerPicker({ visible, onClose, onPick }: {
           <View style={[s.grabber, { backgroundColor: t.line }]} />
           <View style={s.head}>
             <Text style={{ color: t.fg, fontSize: 19, fontWeight: '800' }}>Choose customer</Text>
-            <Pressable onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={t.muted} /></Pressable>
+            <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={24} color={t.muted} /></Pressable>
           </View>
 
           <View style={[s.search, { backgroundColor: t.surfaceAlt }]}>
@@ -54,6 +54,7 @@ export function CustomerPicker({ visible, onClose, onPick }: {
           <FlatList
             data={filtered}
             keyExtractor={(c) => c.id}
+            keyboardShouldPersistTaps="handled" // first tap picks the customer, not just closes the keyboard
             style={{ maxHeight: 300 }}
             renderItem={({ item }) => (
               <Pressable onPress={() => { onPick(item); onClose(); }} style={[s.row, { borderColor: t.line }]}>

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { View, Text, TextInput, Pressable, ScrollView, Modal, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
-import { computeCart, settlePayments, suggestCashAmounts, cashSuggestionSteps, fromMajorString, asMinor, asBps, type Minor } from '@openpocket/pos-core';
+import { computeCart, settlePayments, suggestCashAmounts, cashSuggestionSteps, parseAmount, asMinor, asBps, type Minor } from '@openpocket/pos-core';
 import { useCart } from '../cart';
 import { useSession, currencyOf } from '../session';
 import { useCheckoutUI } from '../checkoutUI';
@@ -55,7 +55,7 @@ export function CheckoutSheet() {
   const isCredit = method === 'credit';
   const receivedMinor = (() => {
     if (!isCash) return totals.grandTotal;
-    try { return received ? fromMajorString(received, currency.decimals) : asMinor(0); } catch { return asMinor(0); }
+    try { return received ? parseAmount(received, currency.decimals) : asMinor(0); } catch { return asMinor(0); }
   })();
   const enough = receivedMinor >= totals.grandTotal;
   const change = enough ? ((receivedMinor - totals.grandTotal) as Minor) : asMinor(0);

@@ -16,7 +16,8 @@ export function Row({ label, value }: { label: string; value: string }) {
   const t = useTheme();
   return (
     <View style={{ flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 3 }}>
-      <Text style={{ color: t.muted }}>{label}</Text>
+      {/* A long product name wraps instead of pushing the amount off the card. */}
+      <Text style={{ color: t.muted, flexShrink: 1, marginRight: 8 }} numberOfLines={2}>{label}</Text>
       <Text style={{ color: t.fg, fontWeight: '500' }}>{value}</Text>
     </View>
   );

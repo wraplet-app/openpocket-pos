@@ -1,15 +1,16 @@
 import { useCallback, useState } from 'react';
-import { View, Text, TextInput, Pressable, Modal, FlatList, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
+import { View, Text, TextInput, Pressable, Modal, FlatList, KeyboardAvoidingView, Platform, StyleSheet, ActivityIndicator } from 'react-native';
+import { showAlert } from '../../src/pos/alert';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useFocusEffect, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
-import { fromMajorString, asMinor, type Minor } from '@openpocket/pos-core';
+import { parseAmount, asMinor, type Minor } from '@openpocket/pos-core';
 import { getCustomer, customerLedger, recordCustomerPayment, type Customer, type LedgerEntry } from '../../src/repos';
 import { useSession, currencyOf } from '../../src/session';
 import { useMoney } from '../../src/pos/ui';
 import { useTheme, initials, space, radius, type as ty, type Theme } from '../../src/theme';
 import { Screen, listProps } from '../../src/pos/Screen';
-import { PrimaryButton } from '../../src/pos/kit';
+import { PrimaryButton, EmptyState } from '../../src/pos/kit';
 import { gated } from '../../src/pos/gated';
 
 const LEDGER_META: Record<LedgerEntry['type'], { label: string; icon: keyof typeof Ionicons.glyphMap }> = {
@@ -30,15 +31,24 @@ function CustomerDetail() {
   const [customer, setCustomer] = useState<Customer | null>(null);
   const [ledger, setLedger] = useState<LedgerEntry[]>([]);
   const [payOpen, setPayOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
 
   const refresh = useCallback(() => {
     if (!id) return;
-    getCustomer(id).then(setCustomer);
+    getCustomer(id).then((c) => { setCustomer(c); setLoaded(true); });
     customerLedger(id).then(setLedger);
   }, [id]);
   useFocusEffect(useCallback(() => { refresh(); }, [refresh]));
 
-  if (!customer) return <Screen title="Customer" scroll={false}><View /></Screen>;
+  if (!customer) {
+    return (
+      <Screen title="Customer" scroll={false}>
+        {loaded
+          ? <EmptyState icon="person-outline" title="Customer not found" hint="They may have been removed on another device." />
+          : <ActivityIndicator style={{ marginTop: space.xxl }} color={t.accent} />}
+      </Screen>
+    );
+  }
 
   const payFooter = customer.balance > 0 ? (
     <PrimaryButton label="Record payment" icon="cash-outline" onPress={() => setPayOpen(true)} />
@@ -110,13 +120,15 @@ function PaymentModal({ visible, onClose, onSubmit, t, max, decimals }: {
   const insets = useSafeAreaInsets();
   const [amount, setAmount] = useState('');
   const [busy, setBusy] = useState(false);
-  const parsed = (() => { try { return amount ? fromMajorString(amount, decimals) : asMinor(0); } catch { return asMinor(0); } })();
+  const parsed = (() => { try { return amount ? parseAmount(amount, decimals) : asMinor(0); } catch { return asMinor(0); } })();
   const valid = parsed > 0 && parsed <= max;
 
   const submit = async () => {
     if (!valid || busy) return;
     setBusy(true);
-    try { await onSubmit(parsed); setAmount(''); } finally { setBusy(false); }
+    try { await onSubmit(parsed); setAmount(''); }
+    catch (e) { showAlert('Could not record payment', e instanceof Error ? e.message : String(e)); }
+    finally { setBusy(false); }
   };
 
   return (
@@ -126,7 +138,7 @@ function PaymentModal({ visible, onClose, onSubmit, t, max, decimals }: {
           <View style={[s.grabber, { backgroundColor: t.line }]} />
           <View style={s.headRow}>
             <Text style={{ color: t.fg, fontSize: 19, fontWeight: '800' }}>Record payment</Text>
-            <Pressable onPress={onClose} hitSlop={10}><Ionicons name="close" size={24} color={t.muted} /></Pressable>
+            <Pressable onPress={onClose} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={24} color={t.muted} /></Pressable>
           </View>
           <Text style={{ color: t.muted, marginTop: 4 }}>Balance due {money(asMinor(max))}</Text>
           <TextInput value={amount} onChangeText={setAmount} keyboardType="decimal-pad" placeholder="0.00" placeholderTextColor={t.muted}

@@ -76,7 +76,7 @@ function Reports() {
         {/* revenue hero */}
         <View style={[s.hero, { backgroundColor: t.accent }]}>
           <Text style={{ color: t.accentFg, opacity: 0.9, fontWeight: '700' }}>Total sales</Text>
-          <Text style={{ color: t.accentFg, fontSize: 34, fontWeight: '800', marginTop: 4 }}>{money(asMinor(summary.totalSales))}</Text>
+          <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: t.accentFg, fontSize: 34, fontWeight: '800', marginTop: 4 }}>{money(asMinor(summary.totalSales))}</Text>
           <View style={{ flexDirection: 'row', gap: 18, marginTop: 12 }}>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="receipt-outline" size={15} color={t.accentFg} /><Text style={{ color: t.accentFg, opacity: 0.95 }}>{summary.transactions} sales</Text></View>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 6 }}><Ionicons name="cube-outline" size={15} color={t.accentFg} /><Text style={{ color: t.accentFg, opacity: 0.95 }}>{summary.itemsSold} items</Text></View>
@@ -105,7 +105,7 @@ function Reports() {
                 <View style={s.barTrack}>
                   <View style={[s.barFill, { backgroundColor: meta.color, width: `${Math.round((p.amount / maxPay) * 100)}%` }]} />
                 </View>
-                <Text style={{ color: t.fg, fontWeight: '700', width: 92, textAlign: 'right' }}>{money(asMinor(p.amount))}</Text>
+                <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: t.fg, fontWeight: '700', minWidth: 92, maxWidth: 150, textAlign: 'right' }}>{money(asMinor(p.amount))}</Text>
               </View>
             );
           })}
@@ -164,7 +164,7 @@ function Stat({ t, icon, label, value, tint }: { t: Theme; icon: keyof typeof Io
     <View style={[s.stat, { backgroundColor: t.panel, borderColor: t.line }]}>
       <View style={[s.statIcon, { backgroundColor: tint + '22' }]}><Ionicons name={icon} size={18} color={tint} /></View>
       <Text style={{ color: t.muted, fontSize: 12, marginTop: 10 }}>{label}</Text>
-      <Text style={{ color: t.fg, fontSize: 18, fontWeight: '800', marginTop: 2 }}>{value}</Text>
+      <Text numberOfLines={1} adjustsFontSizeToFit style={{ color: t.fg, fontSize: 18, fontWeight: '800', marginTop: 2 }}>{value}</Text>
     </View>
   );
 }

@@ -5,6 +5,7 @@ import {
   applyRate,
   format,
   fromMajorString,
+  parseAmount,
   multiplyByQuantity,
   roundHalfAwayFromZero,
   subtract,
@@ -59,4 +60,11 @@ test('toMajorNumber is display-only inverse', () => {
 test('format falls back gracefully for unknown currency', () => {
   const s = format(asMinor(15075), { code: 'XYZ', locale: 'en', decimals: 2 });
   assert.match(s, /150\.75/);
+});
+
+test('parseAmount rejects negatives but parses like fromMajorString', () => {
+  assert.equal(parseAmount('12.50', 2), 1250);
+  assert.equal(parseAmount('0', 2), 0);
+  assert.throws(() => parseAmount('-1', 2), RangeError);
+  assert.throws(() => parseAmount('-0.01', 2), RangeError);
 });

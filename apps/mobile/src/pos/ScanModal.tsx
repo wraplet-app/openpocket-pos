@@ -1,5 +1,5 @@
 import { useRef } from 'react';
-import { View, Text, Pressable, Modal, StyleSheet } from 'react-native';
+import { View, Text, Pressable, Modal, StyleSheet, Linking } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
@@ -34,8 +34,8 @@ export function ScanModal({ visible, onClose, onScan }: {
             <View style={[st.icon, { backgroundColor: t.accentSoft }]}><Ionicons name="camera-outline" size={30} color={t.accent} /></View>
             <Text style={[ty.h2, { color: t.fg, marginTop: space.lg }]}>Camera access needed</Text>
             <Text style={[ty.body, { color: t.muted, textAlign: 'center', marginTop: space.sm, marginBottom: space.xl }]}>Allow the camera to scan a product barcode.</Text>
-            <Pressable onPress={requestPermission} style={[st.grant, { backgroundColor: t.accent }]}>
-              <Text style={{ color: t.accentFg, fontWeight: '800' }}>Grant camera access</Text>
+            <Pressable onPress={permission?.canAskAgain === false ? () => Linking.openSettings() : requestPermission} style={[st.grant, { backgroundColor: t.accent }]}>
+              <Text style={{ color: t.accentFg, fontWeight: '800' }}>{permission?.canAskAgain === false ? 'Open settings' : 'Grant camera access'}</Text>
             </Pressable>
             <Pressable onPress={onClose} style={{ marginTop: space.lg }} hitSlop={10}><Text style={{ color: t.muted }}>Cancel</Text></Pressable>
           </View>
@@ -52,7 +52,7 @@ export function ScanModal({ visible, onClose, onScan }: {
               <Text style={{ color: 'rgba(255,255,255,0.85)', fontSize: 13, marginTop: 2 }}>Point the camera at a product barcode</Text>
             </View>
             <View style={st.reticle} pointerEvents="none" />
-            <Pressable onPress={onClose} hitSlop={12} style={[st.close, { top: insets.top + 10 }]}>
+            <Pressable onPress={onClose} hitSlop={12} style={[st.close, { top: insets.top + 10 }]} accessibilityRole="button" accessibilityLabel="Close scanner">
               <Ionicons name="close" size={26} color="#fff" />
             </Pressable>
           </>

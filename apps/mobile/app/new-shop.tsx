@@ -23,8 +23,9 @@ function NewShop() {
   const t = useTheme();
   const router = useRouter();
   const reload = useSession((s) => s.load);
+  const current = useSession((s) => s.store);
   const [profile, setProfile] = useState<StoreProfile>(EMPTY_PROFILE);
-  const [code, setCode] = useState('USD');
+  const [code, setCode] = useState(current?.currency_code ?? 'USD'); // most owners run every shop in one currency
   const [busy, setBusy] = useState(false);
   const patch = (p: Partial<StoreProfile>) => setProfile((prev) => ({ ...prev, ...p }));
 

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { View, Text, TextInput, Pressable, Modal, KeyboardAvoidingView, Platform, StyleSheet } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { fromMajorString } from '@openpocket/pos-core';
+import { parseAmount } from '@openpocket/pos-core';
 import { useCart } from '../cart';
 import { useSession } from '../session';
 import { useCheckoutUI } from '../checkoutUI';
@@ -30,7 +30,7 @@ export function QuickSaleModal() {
   const add = () => {
     setErr(null);
     try {
-      const selling = fromMajorString(price || '0', store.currency_decimals);
+      const selling = parseAmount(price || '0', store.currency_decimals);
       if (selling <= 0) throw new Error('Enter a price');
       const quantity = Math.max(1, Math.floor(parseFloat(qty || '1')));
       const product: Product = {
@@ -59,7 +59,7 @@ export function QuickSaleModal() {
           <View style={[s.grabber, { backgroundColor: t.line }]} />
           <View style={s.head}>
             <Text style={{ color: t.fg, fontSize: 19, fontWeight: '800' }}>Quick sale</Text>
-            <Pressable onPress={close} hitSlop={10}><Ionicons name="close" size={24} color={t.muted} /></Pressable>
+            <Pressable onPress={close} hitSlop={10} accessibilityRole="button" accessibilityLabel="Close"><Ionicons name="close" size={24} color={t.muted} /></Pressable>
           </View>
 
           <Text style={[s.label, { color: t.muted }]}>DESCRIPTION (OPTIONAL)</Text>

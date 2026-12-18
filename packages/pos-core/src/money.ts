@@ -82,6 +82,13 @@ export function fromMajorString(input: string, decimals: number): Minor {
   return asMinor(negative ? -value : value);
 }
 
+/** Parse a price/cost/amount a person typed: like fromMajorString, but never negative. */
+export function parseAmount(input: string, decimals: number): Minor {
+  const v = fromMajorString(input, decimals);
+  if (v < 0) throw new RangeError('Amount cannot be negative');
+  return v;
+}
+
 /** Convert Minor to a major-unit number (may be fractional). Display only. */
 export function toMajorNumber(amount: Minor, decimals: number): number {
   return amount / 10 ** decimals;
