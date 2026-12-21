@@ -11,6 +11,7 @@ import { ScanModal } from '../../src/pos/ScanModal';
 import { TabHeader, IconButton, listProps, useTabListInset } from '../../src/pos/Screen';
 import { SearchField, Chip, ChipRow, ChipDivider, EmptyState } from '../../src/pos/kit';
 import { useTheme, space } from '../../src/theme';
+import { AdBanner } from '../../src/pos/AdBanner';
 
 type StockFilter = 'low' | 'out' | null;
 
@@ -105,6 +106,7 @@ export default function Products() {
           ItemSeparatorComponent={Gap}
           ListEmptyComponent={<Text style={{ color: t.muted, textAlign: 'center', marginTop: 48 }}>No products match.</Text>}
           renderItem={({ item }) => <ProductCard product={item} />}
+          ListFooterComponent={<AdBanner />}
         />
       )}
 

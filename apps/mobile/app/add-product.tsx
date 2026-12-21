@@ -16,6 +16,7 @@ import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { Chip, PrimaryButton } from '../src/pos/kit';
 import { gated } from '../src/pos/gated';
+import { adBreak } from '../src/ads';
 
 const UNITS = ['unit', 'pcs', 'pack', 'box', 'dozen', 'kg', 'g', 'L', 'ml'];
 
@@ -171,6 +172,7 @@ function AddProduct() {
       if (editId) await updateProductFields({ id: editId, ...common });
       else await createProduct({ storeId: store.id, ...common, openingStock });
       router.back();
+      setTimeout(() => { adBreak(); }, 400);
     } catch (e) {
       // Surface the reason clearly — the old inline note sat below the fold,
       // hidden by the keyboard, so a failed save looked like nothing happened.

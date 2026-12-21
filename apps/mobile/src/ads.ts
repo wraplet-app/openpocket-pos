@@ -6,8 +6,9 @@ import { hasConfirmedPlan } from './subscription';
 import { showAlert } from './pos/alert';
 
 /*
- * Small banner ads for the free plan, served by Unity LevelPlay. Paid (cloud
- * backup) users never see them.
+ * Ads for the free plan, served by Unity LevelPlay: small banners, plus a
+ * full-screen ad at natural breaks (see adBreak). Paid (cloud
+ * backup) users never see either.
  *
  * - Privacy: in Europe (EEA/UK/CH) the user is asked once, before any ad loads,
  *   whether ads may be personalised. "No" (or dismissing) still shows ads, just
@@ -19,7 +20,8 @@ import { showAlert } from './pos/alert';
  */
 
 // Unity's demo keys from its official React Native example app (test only).
-const DEMO = { appKey: '25b63cf85', banner: '4fpetq4lhe5lsw3e' };
+// Same set as the table in Unity's LevelPlay docs (Android demo app key).
+const DEMO = { appKey: '25b63cf85', banner: '4fpetq4lhe5lsw3e', interstitial: 'h3xw38h9214adgxo' };
 
 let LP: any = null;
 let triedLoad = false;
@@ -33,13 +35,19 @@ function lp(): any {
   return LP;
 }
 
-function keys(): { appKey: string; banner: string } | null {
+type Keys = { appKey: string; banner: string; interstitial: string | null };
+function keys(): Keys | null {
   if (__DEV__) return DEMO;
-  type Cfg = { appKeyAndroid?: string; bannerAndroid?: string; appKeyIos?: string; bannerIos?: string };
+  type Cfg = {
+    appKeyAndroid?: string; bannerAndroid?: string; interstitialAndroid?: string;
+    appKeyIos?: string; bannerIos?: string; interstitialIos?: string;
+  };
   const c = (Constants.expoConfig?.extra as { ads?: Cfg } | undefined)?.ads;
-  const appKey = (Platform.OS === 'ios' ? c?.appKeyIos : c?.appKeyAndroid)?.trim();
-  const banner = (Platform.OS === 'ios' ? c?.bannerIos : c?.bannerAndroid)?.trim();
-  return appKey && banner ? { appKey, banner } : null;
+  const ios = Platform.OS === 'ios';
+  const appKey = (ios ? c?.appKeyIos : c?.appKeyAndroid)?.trim();
+  const banner = (ios ? c?.bannerIos : c?.bannerAndroid)?.trim();
+  const interstitial = (ios ? c?.interstitialIos : c?.interstitialAndroid)?.trim() || null;
+  return appKey && banner ? { appKey, banner, interstitial } : null;
 }
 
 /** The banner ad unit id for this build, or null when ads must not show. */
@@ -107,7 +115,7 @@ async function apply(choice: Choice): Promise<void> {
   sdkStarted = true;
   const req = m.LevelPlayInitRequest.builder(k.appKey).build();
   await m.LevelPlay.init(req, {
-    onInitSuccess: () => useAds.setState({ canRequestAds: true }),
+    onInitSuccess: () => { useAds.setState({ canRequestAds: true }); loadInterstitial(); },
     onInitFailed: () => { sdkStarted = false; useAds.setState({ canRequestAds: false }); },
   });
 }
@@ -143,11 +151,58 @@ export function showAdPrivacyOptions(): Promise<void> {
     };
     showAlert(
       'Ads in the free version',
-      "OpenPocket shows a few small ads from Unity and its ad partners. May they use your device's advertising ID to show ads that suit you?\n\nYou see the same number of ads either way, and none of your shop data is shared. Change this any time under More → Privacy & ad choices. Cloud backup removes ads.",
+      "OpenPocket shows a few ads from Unity and its ad partners: small banners, and now and then a full-screen ad, which you can close, after you finish a sale or save something. May they use your device's advertising ID to show ads that suit you?\n\nYou see the same number of ads either way, and none of your shop data is shared. Change this any time under More → Privacy & ad choices. Cloud backup removes ads.",
       [
         { text: 'No, thanks', style: 'cancel', onPress: () => answer('non_personalised') },
         { text: 'Allow', onPress: () => answer('personalised') },
       ],
     );
   });
+}
+
+/*
+ * Full-screen (interstitial) ads. Only at a natural break, after a task is
+ * finished: a sale's receipt closed, a product, customer or purchase saved.
+ * Never during checkout or scanning. The ad network draws its own close/skip
+ * button. Google Play's disruptive-ads policy forbids ads that pop up
+ * unexpectedly or too often, so there is still a minimum gap between them.
+ */
+const PACE = __DEV__
+  ? { breaks: 1, gapMs: 0, firstMs: 0 } // dev: every break, to test it
+  : { breaks: 1, gapMs: 2 * 60_000, firstMs: 60_000 };
+const appStartedAt = Date.now();
+let lastShownAt = 0;
+let breaksSinceAd = 0;
+let inter: any = null;
+
+function loadInterstitial(): void {
+  const m = lp();
+  const id = keys()?.interstitial;
+  if (!m || !id || useAds.getState().adFree !== false) return;
+  if (!inter) {
+    inter = new m.LevelPlayInterstitialAd(id);
+    const reload = () => { inter?.loadAd().catch(() => {}); };
+    inter.setListener({
+      onAdLoaded: () => {},
+      // ponytail: fixed 60 s retry, no backoff; one request a minute is harmless.
+      onAdLoadFailed: () => { setTimeout(reload, 60_000); },
+      onAdDisplayed: () => {},
+      onAdDisplayFailed: reload,
+      onAdClosed: reload, // have the next one ready
+    });
+  }
+  inter.loadAd().catch(() => {});
+}
+
+/** Call when the user finishes a task. Shows a full-screen ad if one is due. */
+export async function adBreak(): Promise<void> {
+  breaksSinceAd++;
+  const { adFree, canRequestAds } = useAds.getState();
+  if (!inter || adFree !== false || !canRequestAds) return;
+  const now = Date.now();
+  if (breaksSinceAd < PACE.breaks || now - lastShownAt < PACE.gapMs || now - appStartedAt < PACE.firstMs) return;
+  if (!(await inter.isAdReady().catch(() => false))) return;
+  breaksSinceAd = 0;
+  lastShownAt = now;
+  inter.showAd().catch(() => {});
 }

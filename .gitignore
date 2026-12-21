@@ -27,6 +27,10 @@ OpenPocket-POS.apk
 
 apps/mobile/android/app/upload-keystore.jks
 apps/mobile/android/keystore.properties
+apps/mobile/keystore.properties
+*.jks
+*.keystore
+*.pem
 
 # Editor / AI tool configs
 .claude/

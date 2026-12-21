@@ -11,6 +11,7 @@ import { Screen, IconButton, listProps } from '../src/pos/Screen';
 import { EmptyState } from '../src/pos/kit';
 import { useTheme, space, radius } from '../src/theme';
 import { gated } from '../src/pos/gated';
+import { AdBanner } from '../src/pos/AdBanner';
 
 function when(ts: number): string {
   const d = new Date(ts); const today = new Date(); today.setHours(0, 0, 0, 0);
@@ -46,6 +47,7 @@ function Purchases() {
           <EmptyState icon="cart-outline" title="No purchases yet" hint="Record a purchase to restock."
             action={{ label: 'New purchase', onPress: () => router.push('/new-purchase') }} />
         }
+        ListFooterComponent={<AdBanner />}
         renderItem={({ item }) => (
           <View style={[s.row, { backgroundColor: t.panel, borderColor: t.line }]}>
             <View style={[s.badge, { backgroundColor: t.accentSoft }]}><Ionicons name="cart-outline" size={20} color={t.accent} /></View>
