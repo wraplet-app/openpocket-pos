@@ -9,6 +9,7 @@ import { Screen, IconButton, listProps } from '../src/pos/Screen';
 import { SearchField, EmptyState } from '../src/pos/kit';
 import { useTheme, initials, space, radius } from '../src/theme';
 import { gated } from '../src/pos/gated';
+import { AdBanner } from '../src/pos/AdBanner';
 
 export default gated('suppliers', 'Suppliers', Suppliers);
 
@@ -45,6 +46,7 @@ function Suppliers() {
         contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: insets.bottom + 96, flexGrow: 1 }}
         ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
         ListEmptyComponent={<EmptyState icon="business-outline" title="No suppliers yet" hint="Add who you restock from." />}
+        ListFooterComponent={<AdBanner />}
         renderItem={({ item }) => (
           <View style={[s.row, { backgroundColor: t.panel, borderColor: t.line }]}>
             <View style={[s.avatar, { backgroundColor: t.accent }]}><Text style={{ color: t.accentFg, fontWeight: '800' }}>{initials(item.name)}</Text></View>

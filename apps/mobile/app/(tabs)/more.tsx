@@ -10,6 +10,7 @@ import { useTheme, initials, space, radius, type Theme } from '../../src/theme';
 import { TabHeader, scrollProps, useTabListInset } from '../../src/pos/Screen';
 import { useAds, showAdPrivacyOptions } from '../../src/ads';
 import { showAlert } from '../../src/pos/alert';
+import { AdBanner } from '../../src/pos/AdBanner';
 
 export default function More() {
   const t = useTheme();
@@ -123,6 +124,8 @@ export default function More() {
           Print or share a PDF invoice from any receipt or sale. Printing uses your phone's print service — Bluetooth, Wi-Fi and USB printers all work.
         </Text>
       </View>
+
+      <AdBanner />
 
       <Text style={{ color: t.muted, textAlign: 'center', marginTop: 20, fontSize: 12 }}>OpenPocket POS · v{Constants.expoConfig?.version ?? '—'} · offline-first</Text>
     </ScrollView>

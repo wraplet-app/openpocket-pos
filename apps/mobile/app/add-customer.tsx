@@ -5,6 +5,7 @@ import { getStore, createCustomer, type Store } from '../src/repos';
 import { useTheme, space, radius } from '../src/theme';
 import { Screen } from '../src/pos/Screen';
 import { PrimaryButton } from '../src/pos/kit';
+import { adBreak } from '../src/ads';
 
 export default function AddCustomer() {
   const t = useTheme();
@@ -27,6 +28,7 @@ export default function AddCustomer() {
     try {
       await createCustomer({ storeId: store.id, name, phone, email, address, notes });
       router.back();
+      setTimeout(() => { adBreak(); }, 400);
     } catch (e) { setErr(e instanceof Error ? e.message : String(e)); setBusy(false); }
   };
 

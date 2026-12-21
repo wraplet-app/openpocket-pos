@@ -12,6 +12,7 @@ import { useTheme, space, radius } from '../src/theme';
 import { Screen, listProps } from '../src/pos/Screen';
 import { Chip, ChipRow, PrimaryButton, SearchField } from '../src/pos/kit';
 import { gated } from '../src/pos/gated';
+import { adBreak } from '../src/ads';
 
 export default gated('purchases', 'New purchase', NewPurchase);
 
@@ -73,8 +74,10 @@ function NewPurchase() {
         .map((p) => ({ productId: p.id, name: p.name, quantity: draft.qty[p.id]!, unitCost: asMinor(parseCost(p.id)) }));
       const r = await createPurchase(store.id, draft.supplierId, lines);
       draft.reset();
-      showAlert('Purchase received', `${r.referenceNo} · ${r.itemCount} item${r.itemCount === 1 ? '' : 's'} · ${money(r.total)}. Stock updated.`);
       router.back();
+      // Ad first, then the confirmation, so the alert isn't hidden behind it.
+      await adBreak();
+      showAlert('Purchase received', `${r.referenceNo} · ${r.itemCount} item${r.itemCount === 1 ? '' : 's'} · ${money(r.total)}. Stock updated.`);
     } catch (e) {
       showAlert('Could not save purchase', e instanceof Error ? e.message : String(e));
       setBusy(false);

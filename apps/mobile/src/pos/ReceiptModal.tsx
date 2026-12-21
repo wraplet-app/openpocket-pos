@@ -6,13 +6,16 @@ import { useCheckoutUI } from '../checkoutUI';
 import { useTheme } from '../theme';
 import { Row, useMoney, PAYMENT_LABEL } from './ui';
 import { printInvoice, shareInvoicePdf, type PrintableReceipt } from '../print';
+import { adBreak } from '../ads';
 
 export function ReceiptModal() {
   const t = useTheme();
   const store = useSession((s) => s.store);
   const staff = useSession((s) => s.staff);
   const receipt = useCheckoutUI((s) => s.receipt);
-  const clear = useCheckoutUI((s) => s.clearReceipt);
+  const clearReceipt = useCheckoutUI((s) => s.clearReceipt);
+  // Close the receipt first; a due full-screen ad shows once it has faded out.
+  const clear = () => { clearReceipt(); setTimeout(() => { adBreak(); }, 400); };
   const money = useMoney();
   if (!store || !receipt) return null;
 

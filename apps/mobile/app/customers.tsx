@@ -10,6 +10,7 @@ import { Screen, IconButton, listProps } from '../src/pos/Screen';
 import { SearchField, Chip, ChipRow, EmptyState } from '../src/pos/kit';
 import { useTheme, initials, space, radius } from '../src/theme';
 import { gated } from '../src/pos/gated';
+import { AdBanner } from '../src/pos/AdBanner';
 
 export default gated('customers', 'Customers', Customers);
 
@@ -66,6 +67,7 @@ function Customers() {
         contentContainerStyle={{ paddingHorizontal: space.lg, paddingBottom: insets.bottom + space.xxl, flexGrow: 1 }}
         ItemSeparatorComponent={() => <View style={{ height: 10 }} />}
         ListEmptyComponent={<EmptyState icon="people-outline" title="No customers yet" hint="Add regulars to track credit." />}
+        ListFooterComponent={<AdBanner />}
         renderItem={({ item }) => (
           <Pressable onPress={() => router.push(`/customer/${item.id}`)} style={[s.row, { backgroundColor: t.panel, borderColor: t.line }]}>
             <View style={[s.avatar, { backgroundColor: t.accent }]}><Text style={{ color: t.accentFg, fontWeight: '800' }}>{initials(item.name)}</Text></View>
